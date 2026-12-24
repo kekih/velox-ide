@@ -184,6 +184,7 @@ export interface IdeStrings {
   catAi: string;
   catProxy: string;
   catGithub: string;
+  catVeloxWeb: string;
   catLsp: string;
   catUpdates: string;
   catJson: string;
@@ -362,6 +363,7 @@ const EN_STRINGS: IdeStrings = {
   catAi: "AI & Autocomplete",
   catProxy: "Proxy (IDE Only)",
   catGithub: "GitHub Account & Repos",
+  catVeloxWeb: "Velox Web (Mobile)",
   catLsp: "LSP & Intelligence",
   catUpdates: "GitHub Updates",
   catJson: "settings.json",
@@ -540,6 +542,7 @@ const RU_STRINGS: IdeStrings = {
   catAi: "ИИ-агент и автодополнение",
   catProxy: "Прокси (только IDE)",
   catGithub: "GitHub аккаунт и репо",
+  catVeloxWeb: "Velox Web (сервер в браузере)",
   catLsp: "LSP и анализ кода",
   catUpdates: "Обновления GitHub",
   catJson: "settings.json",

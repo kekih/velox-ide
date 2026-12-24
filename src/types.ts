@@ -521,6 +521,7 @@ export interface UpdateCheckResult {
   latestVersion: string;
   updateAvailable: boolean;
   platform?: string;
+  channel?: string;
   releaseName: string;
   notes: string;
   htmlUrl: string;
@@ -586,4 +587,15 @@ export interface GithubDevicePollResult {
   status: "authorized" | "pending" | "slow_down" | "expired" | "error" | string;
   auth: GithubAuthStatus | null;
   message: string | null;
+}
+
+export interface WebServerStatus {
+  supported: boolean;
+  running: boolean;
+  port: number;
+  bindAll: boolean;
+  password: string;
+  localUrl: string;
+  lanUrl: string | null;
+  activeClients: number;
 }

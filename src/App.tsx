@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import {
+  checkWebPing,
+  isTauriRuntime,
+  isVeloxWebClient,
+  listenEvent as listen,
+  loginWebPassword,
+} from "./api/bridge";
 import {
   BookOpen,
   Code2,
@@ -22,7 +28,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, fsApi, gitApi, javaApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi } from "./api/tauri";
+import { androidApi, collabApi, fsApi, gitApi, javaApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
@@ -272,6 +278,10 @@ export function App() {
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
 
   const [isAndroidNative, setIsAndroidNative] = useState(false);
+  const isWebClient = isVeloxWebClient();
+  const [webAuthRequired, setWebAuthRequired] = useState(false);
+  const [webPasswordInput, setWebPasswordInput] = useState("");
+  const [webAuthError, setWebAuthError] = useState("");
   const [isNarrowScreen, setIsNarrowScreen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 820 : false
   );
@@ -449,12 +459,41 @@ export function App() {
       .then((v) => setCurrentVersion(v))
       .catch(() => {});
 
+    if (isVeloxWebClient()) {
+      void checkWebPing()
+        .then((res) => {
+          if (!res.authorized) {
+            setWebAuthRequired(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const onWebAuthReq = () => setWebAuthRequired(true);
+    window.addEventListener("velox-web-auth-required", onWebAuthReq);
+
+    if (isTauriRuntime() && localStorage.getItem("velox.webAutoStart") === "1") {
+      void webServerApi
+        .isSupported()
+        .then((ok) => {
+          if (ok) {
+            const port = Number(localStorage.getItem("velox.webPort")) || 8484;
+            const bindAll = localStorage.getItem("velox.webBindAll") === "1";
+            const pass = localStorage.getItem("velox.webPassword") || undefined;
+            void webServerApi.start({ port, bindAll, password: pass }).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+
     void fsApi
       .isMobilePlatform()
       .then((android) => {
-        setIsAndroidNative(android);
+        setIsAndroidNative(android && !isVeloxWebClient());
         if (android) {
-          setSidebarOpen(false);
+          if (!isVeloxWebClient()) {
+            setSidebarOpen(false);
+          }
           if (!localStorage.getItem("velox.lastWorkspace")) {
             void fsApi
               .getMobileProjectsRoot()
@@ -484,6 +523,7 @@ export function App() {
       unlistenProg?.();
       unlistenAndroidReady?.();
       mq.removeEventListener("change", onResize);
+      window.removeEventListener("velox-web-auth-required", onWebAuthReq);
     };
   }, [checkForUpdates]);
 
@@ -1105,12 +1145,12 @@ export function App() {
   }, [notify, isMobileLayout]);
 
   const handleOpenFolder = useCallback(async () => {
-    if (isAndroidNative) {
+    if (isAndroidNative || isWebClient) {
       setMobileProjectsOpen(true);
       return;
     }
     await openSystemFolderPicker();
-  }, [isAndroidNative, openSystemFolderPicker]);
+  }, [isAndroidNative, isWebClient, openSystemFolderPicker]);
 
   const openSettingsTab = useCallback(() => {
     const id = "settings:main";
@@ -3221,6 +3261,32 @@ export function App() {
     ]
   );
 
+  const handleWebAuthSubmit = useCallback(async () => {
+    setWebAuthError("");
+    const ok = await loginWebPassword(webPasswordInput).catch(() => false);
+    if (!ok) {
+      setWebAuthError(
+        settings.language === "ru"
+          ? "Неверный пароль или токен доступа."
+          : "Invalid password or access token."
+      );
+      return;
+    }
+    setWebAuthRequired(false);
+    setWebPasswordInput("");
+    const loaded = await loadPersistedSettings().catch(() => settings);
+    setSettings(loaded);
+    applyThemeToDocument(loaded);
+    applyCustomCssToDocument(loaded);
+    if (!workspacePath) {
+      void fsApi
+        .getMobileProjectsRoot()
+        .then((root) => setWorkspacePath(root))
+        .catch(() => {});
+    }
+    setRefreshToken((t) => t + 1);
+  }, [webPasswordInput, settings, workspacePath]);
+
   return (
     <div
       className={`ide-shell ${hasWallpaper ? "has-wallpaper" : ""} ${
@@ -3233,6 +3299,46 @@ export function App() {
           : ""
       } ${isMobileLayout ? "is-mobile" : ""}`}
     >
+      {webAuthRequired && (
+        <div className="velox-web-login-overlay">
+          <div className="velox-web-login-card">
+            <div className="velox-web-login-badge">VELOX WEB · CODE-SERVER</div>
+            <h2>
+              {settings.language === "ru"
+                ? "Вход в Velox IDE (Браузер)"
+                : "Sign In to Velox Web IDE"}
+            </h2>
+            <p className="setting-desc">
+              {settings.language === "ru"
+                ? "Введите пароль или токен из вкладки «Настройки → Velox Web» на вашем телефоне."
+                : "Enter the access password/token from Settings → Velox Web on your phone."}
+            </p>
+            <input
+              type="password"
+              className="setting-text-input"
+              placeholder={
+                settings.language === "ru" ? "Пароль / токен..." : "Password / token..."
+              }
+              value={webPasswordInput}
+              autoFocus
+              onChange={(e) => setWebPasswordInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleWebAuthSubmit();
+              }}
+            />
+            {webAuthError && (
+              <div className="update-error-text">{webAuthError}</div>
+            )}
+            <button
+              className="primary-btn full-width"
+              disabled={!webPasswordInput.trim()}
+              onClick={() => void handleWebAuthSubmit()}
+            >
+              {settings.language === "ru" ? "Открыть Velox IDE" : "Unlock Velox IDE"}
+            </button>
+          </div>
+        </div>
+      )}
       {updateInfo?.updateAvailable && !dismissedUpdateBanner && (
         <div className="update-banner">
           <div className="update-banner-left">

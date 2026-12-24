@@ -12,6 +12,7 @@ mod python;
 mod settings;
 mod terminal;
 mod updater;
+mod web_server;
 
 use ai::AiState;
 use android::AndroidRunState;
@@ -23,6 +24,7 @@ use mcp::McpState;
 use proxy::ProxyState;
 use python::PythonRunState;
 use terminal::PtyState;
+use web_server::WebServerState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -38,6 +40,7 @@ pub fn run() {
         .manage(PythonRunState::new())
         .manage(AndroidRunState::new())
         .manage(GithubState::new())
+        .manage(WebServerState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -126,6 +129,10 @@ pub fn run() {
             github::github_create_pull_request,
             github::github_read_remote_file,
             github::github_write_remote_file,
+            web_server::web_server_is_supported,
+            web_server::web_server_status,
+            web_server::web_server_start,
+            web_server::web_server_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Velox IDE");

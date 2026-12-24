@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { invokeCmd as invoke, isVeloxWebClient } from "./bridge";
 import type {
   AndroidProjectInfo,
   BrowserFetchResult,
@@ -23,9 +23,14 @@ import type {
   QuickFileItem,
   SearchMatch,
   UpdateCheckResult,
+  WebServerStatus,
 } from "../types";
 
 export async function pickWorkspaceFolder(): Promise<string | null> {
+  if (isVeloxWebClient()) {
+    const manual = window.prompt("Enter folder path on device:");
+    return manual ? manual.replace(/\\/g, "/").trim() : null;
+  }
   const selected = await open({
     directory: true,
     multiple: false,
@@ -494,4 +499,16 @@ export const githubApi = {
       commitMessage: args.commitMessage,
       branch: args.branch || null,
     }),
+};
+
+export const webServerApi = {
+  isSupported: () => invoke<boolean>("web_server_is_supported"),
+  status: () => invoke<WebServerStatus>("web_server_status"),
+  start: (args: { port: number; bindAll: boolean; password?: string }) =>
+    invoke<WebServerStatus>("web_server_start", {
+      port: args.port,
+      bindAll: args.bindAll,
+      password: args.password || null,
+    }),
+  stop: () => invoke<WebServerStatus>("web_server_stop"),
 };

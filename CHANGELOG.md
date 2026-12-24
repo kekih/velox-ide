@@ -4,6 +4,17 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-24
+
+### Added
+- **Velox Web — Mobile-Exclusive Browser IDE (`code-server` on Android) (`src-tauri/src/web_server.rs`, `src/api/bridge.ts`, `src/components/VeloxWebSettingsTab.tsx`):**
+  - Added an embedded HTTP + WebSocket server running natively on Android 15+ (`web_server_start`, `web_server_stop`, `web_server_status`), serving the complete Velox IDE SPA directly from the phone over `http://127.0.0.1:8484` or Wi-Fi LAN (`0.0.0.0:8484`) with password/token authentication (`/api/velox/auth`, `Cookie`, `Bearer`).
+  - Added multiplexed RPC (`POST /api/velox/rpc`) and live event streaming (`ws:///api/velox/ws`) in [bridge.ts](src/api/bridge.ts) so browser clients have full access to files, CodeMirror editor, AI Agent, GitHub repos, terminal shell, Settings, and Collaboration.
+  - Made the **Velox Web** settings tab exclusive to Android phone builds (`web_server_is_supported()`), with Start/Stop controls, port & Wi-Fi toggle, password generator, auto-start toggle, active client count, and 1-tap **"Открыть в браузере"**.
+- **Separate Desktop vs Mobile Build Branches & Independent Updater Channels (`.github/workflows/build.yml`, `src-tauri/src/updater.rs`):**
+  - Split CI builds cleanly across `desktop` (`desktop-v*` tags -> Windows + Linux) and `mobile` (`mobile-v*` tags -> Android 15 APK).
+  - Updated GitHub release polling (`updater_check_github`) to select the latest compatible release per platform channel (`desktop` vs `mobile`) so PC updates and Phone updates can be shipped completely independently.
+
 ## [0.5.5] - 2026-12-24
 
 ### Added

@@ -5269,3 +5269,83 @@ button,
   letter-spacing: 1px;
   color: var(--accent);
 }
+
+/* ===== Velox Web (Android Exclusive code-server) (v0.6.0) ===== */
+.velox-web-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  margin-bottom: 12px;
+}
+
+.velox-web-status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.velox-web-urls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.velox-web-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.velox-web-url-row code {
+  flex: 1;
+  min-width: 160px;
+  font-size: 12px;
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.velox-web-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(circle at top, rgba(59, 130, 246, 0.14), #0c0f17 65%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.velox-web-login-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-elevated, #151a24);
+  border: 1px solid var(--border-strong, #2a3142);
+  border-radius: 14px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.velox-web-login-badge {
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--accent, #3b82f6);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}

@@ -11,8 +11,8 @@ use crate::proxy::{ProxyScope, ProxyState};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-const GITHUB_RELEASES_LATEST_URL: &str =
-    "https://api.github.com/repos/kekih/velox-ide/releases/latest";
+const GITHUB_RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/kekih/velox-ide/releases?per_page=30";
 
 #[derive(Deserialize)]
 struct GitHubAsset {
@@ -28,6 +28,10 @@ struct GitHubRelease {
     body: Option<String>,
     html_url: String,
     published_at: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<GitHubAsset>,
 }
 
@@ -38,6 +42,7 @@ pub struct UpdateCheckResult {
     pub latest_version: String,
     pub update_available: bool,
     pub platform: String,
+    pub channel: String,
     pub release_name: String,
     pub notes: String,
     pub html_url: String,
@@ -64,14 +69,67 @@ struct AndroidUpdateReadyEvent {
     download_url: String,
 }
 
+fn clean_release_version(raw: &str) -> String {
+    let mut s = raw.trim();
+    for prefix in [
+        "desktop-v",
+        "desktop-",
+        "mobile-v",
+        "mobile-",
+        "android-v",
+        "android-",
+        "pc-v",
+        "pc-",
+        "v",
+        "V",
+    ] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest;
+            break;
+        }
+    }
+    s.trim_start_matches(['v', 'V']).to_string()
+}
+
 fn parse_semver(raw: &str) -> (u64, u64, u64) {
-    let clean = raw.trim().trim_start_matches(['v', 'V']);
-    let core = clean.split(['-', '+']).next().unwrap_or(clean);
+    let clean = clean_release_version(raw);
+    let core = clean.split(['-', '+']).next().unwrap_or(&clean);
     let mut parts = core.split('.');
     let major = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
     let minor = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
     let patch = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
     (major, minor, patch)
+}
+
+fn release_matches_channel(release: &GitHubRelease) -> bool {
+    if release.draft || release.prerelease {
+        return false;
+    }
+    let tag = release.tag_name.trim().to_ascii_lowercase();
+    if cfg!(target_os = "android") {
+        if tag.starts_with("desktop-") || tag.starts_with("pc-") {
+            return false;
+        }
+        tag.starts_with("mobile-")
+            || tag.starts_with("android-")
+            || release
+                .assets
+                .iter()
+                .any(|a| a.name.to_lowercase().ends_with(".apk"))
+    } else {
+        if tag.starts_with("mobile-") || tag.starts_with("android-") {
+            return false;
+        }
+        tag.starts_with("desktop-")
+            || tag.starts_with("pc-")
+            || release.assets.iter().any(|a| {
+                let n = a.name.to_lowercase();
+                n.ends_with(".exe")
+                    || n.ends_with(".msi")
+                    || n.ends_with(".deb")
+                    || n.ends_with(".appimage")
+            })
+    }
 }
 
 fn pick_best_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
@@ -123,7 +181,7 @@ pub async fn updater_check_github(
     let client = proxy_state.build_client(ProxyScope::Updater, std::time::Duration::from_secs(15))?;
 
     let resp = client
-        .get(GITHUB_RELEASES_LATEST_URL)
+        .get(GITHUB_RELEASES_LIST_URL)
         .header("User-Agent", "Velox-IDE-Updater")
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -134,13 +192,19 @@ pub async fn updater_check_github(
         return Err(format!("GitHub API returned HTTP {}", resp.status()));
     }
 
-    let release: GitHubRelease = resp
+    let releases: Vec<GitHubRelease> = resp
         .json()
         .await
-        .map_err(|e| format!("Failed to parse GitHub release JSON: {e}"))?;
+        .map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
 
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let latest_version = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
+    let release = releases
+        .into_iter()
+        .filter(|r| release_matches_channel(r))
+        .max_by_key(|r| parse_semver(&r.tag_name))
+        .ok_or_else(|| "No compatible GitHub release found for this platform channel".to_string())?;
+
+    let latest_version = clean_release_version(&release.tag_name);
     let update_available = parse_semver(&latest_version) > parse_semver(&current_version);
     let chosen = pick_best_asset(&release.assets);
 
@@ -153,11 +217,19 @@ pub async fn updater_check_github(
     }
     .to_string();
 
+    let channel = if cfg!(target_os = "android") {
+        "mobile"
+    } else {
+        "desktop"
+    }
+    .to_string();
+
     Ok(UpdateCheckResult {
         current_version,
         latest_version,
         update_available,
         platform,
+        channel,
         release_name: release
             .name
             .unwrap_or_else(|| format!("Velox IDE {}", release.tag_name)),

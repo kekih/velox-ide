@@ -13,13 +13,16 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Server,
   ShieldCheck,
   Sparkles,
   Terminal,
   Type,
 } from "lucide-react";
-import { lspApi, pickBackgroundImageFile, proxyApi, settingsApi } from "../api/tauri";
+import { lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
+import { isTauriRuntime } from "../api/bridge";
 import { GithubSettingsTab } from "./GithubSettingsTab";
+import { VeloxWebSettingsTab } from "./VeloxWebSettingsTab";
 import {
   CUSTOM_CSS_PRESETS,
   THEME_PRESETS,
@@ -73,6 +76,7 @@ type SettingsCategory =
   | "ai"
   | "proxy"
   | "github"
+  | "veloxweb"
   | "lsp"
   | "updates"
   | "json";
@@ -176,6 +180,7 @@ export function SettingsView({
   const [proxyTestUrl, setProxyTestUrl] = useState("https://api.openai.com/v1/models");
   const [proxyTesting, setProxyTesting] = useState(false);
   const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
+  const [webSupported, setWebSupported] = useState(false);
 
   useEffect(() => {
     setJsonDraft(JSON.stringify(settings, null, 2));
@@ -184,6 +189,9 @@ export function SettingsView({
   useEffect(() => {
     void settingsApi.getPath().then(setSettingsPath).catch(() => {});
     void lspApi.status().then(setActiveLsp).catch(() => {});
+    if (isTauriRuntime()) {
+      void webServerApi.isSupported().then(setWebSupported).catch(() => {});
+    }
   }, []);
 
   const patch = <K extends keyof VeloxSettings>(
@@ -312,6 +320,9 @@ export function SettingsView({
     { id: "ai", label: s.catAi, icon: <Sparkles size={15} /> },
     { id: "proxy", label: s.catProxy, icon: <Globe size={15} /> },
     { id: "github", label: s.catGithub, icon: <GitBranch size={15} /> },
+    ...(webSupported
+      ? [{ id: "veloxweb" as const, label: s.catVeloxWeb, icon: <Server size={15} /> }]
+      : []),
     { id: "lsp", label: s.catLsp, icon: <Cpu size={15} /> },
     { id: "updates", label: s.catUpdates, icon: <Download size={15} /> },
     { id: "json", label: s.catJson, icon: <FileJson size={15} /> },
@@ -1963,6 +1974,15 @@ export function SettingsView({
               />
             )}
 
+          {webSupported &&
+            (q || category === "veloxweb") &&
+            matchesFilter("velox web", "code-server", "browser", "server", "браузер", "сервер") && (
+              <VeloxWebSettingsTab
+                language={settings.language}
+                onNotify={onNotify}
+              />
+            )}
+
           {(q || category === "lsp") &&
             matchesFilter("lsp", "language", "diagnostics", "server") && (
               <section className="settings-section">
@@ -2128,6 +2148,9 @@ export function SettingsView({
                         <div className="setting-desc">
                           Последний релиз на GitHub:{" "}
                           <code>v{updateInfo.latestVersion}</code>
+                          {updateInfo.channel && (
+                            <> · канал <code>{updateInfo.channel}</code></>
+                          )}
                         </div>
                       )}
                     </div>
