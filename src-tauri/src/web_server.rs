@@ -996,17 +996,14 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
         ),
 
         // Java / Python / Android inspectors
-        "java_inspect_project" => to_json(
-            java::java_inspect_project(s_opt(&args, "workspacePath"), s_opt(&args, "javaHomeOverride"))
-                .await,
-        ),
-        "python_inspect_project" => to_json(
-            python::python_inspect_project(
-                s_opt(&args, "workspacePath"),
-                s_opt(&args, "pythonPathOverride"),
-            )
-            .await,
-        ),
+        "java_inspect_project" => to_json(Ok(java::java_inspect_project(
+            s_opt(&args, "workspacePath"),
+            s_opt(&args, "javaHomeOverride"),
+        ))),
+        "python_inspect_project" => to_json(Ok(python::python_inspect_project(
+            s_opt(&args, "workspacePath"),
+            s_opt(&args, "pythonPathOverride"),
+        ))),
         "android_inspect_project" => to_json(
             android::android_inspect_project(
                 s_opt(&args, "workspacePath"),
@@ -1033,7 +1030,6 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
         ),
         "collab_send_doc_update" => to_json(
             collab::collab_send_doc_update(
-                app.clone(),
                 app.state::<collab::CollabState>(),
                 s_req(&args, "relPath")?,
                 s_req(&args, "content")?,
