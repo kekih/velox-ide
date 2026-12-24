@@ -157,6 +157,12 @@ jobs:
           txt = re.sub(r"compileSdk\s*=\s*\d+", "compileSdk = 36", txt)
           txt = re.sub(r"targetSdk\s*=\s*\d+", "targetSdk = 35", txt)
           txt = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 26", txt)
+          if "useLegacyPackaging" not in txt:
+              txt = txt.replace(
+                  "android {",
+                  "android {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }",
+                  1,
+              )
           gradle_path.write_text(txt, encoding="utf-8")
           print("Patched build.gradle.kts:")
           for line in txt.splitlines():
@@ -173,8 +179,6 @@ jobs:
               )
           if 'android:usesCleartextTraffic' not in m:
               m = m.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
-          if 'android:extractNativeLibs' not in m:
-              m = m.replace("<application", '<application android:extractNativeLibs="true"', 1)
           if 'android:windowSoftInputMode' not in m:
               m = m.replace("<activity", '<activity android:windowSoftInputMode="adjustResize"', 1)
           else:
