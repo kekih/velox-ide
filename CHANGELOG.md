@@ -4,6 +4,14 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-24
+
+### Added
+- **Android 1-Click GitHub Sign-In & Full Mobile Repo Sync (`.github/workflows/build.yml`, `src-tauri/src/github.rs`, `src/components/GithubSettingsTab.tsx`, `src/components/AiPanel.tsx`):**
+  - Added an in-app Android full-screen GitHub sign-in WebView dialog (`VeloxAndroidUpdater.startGithubAuth` + `GithubTokenBridge`) with persistent `CookieManager` cookies and automatic DOM/MutationObserver token capture — tapping **"Войти в GitHub в 1 клик"** on Android opens GitHub in-app and logs the user in automatically without copying or pasting tokens.
+  - Added pure-Rust GitHub API repository clone, pull, commit/push, and publish fallback (`download_repo_via_api`, `.velox-github-meta.json` FNV-1a file hashes) when native `git` CLI is not available on Android 15+.
+  - Configured Android repo cloning to save directly into Android's writable `MobileProjectsRoot` in Settings and AI Agent (`github_clone_repo`).
+
 ## [0.5.4] - 2026-12-24
 
 ### Added

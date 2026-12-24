@@ -19,7 +19,7 @@ import {
   Unlock,
   UploadCloud,
 } from "lucide-react";
-import { githubApi, pickWorkspaceFolder } from "../api/tauri";
+import { fsApi, githubApi, pickWorkspaceFolder } from "../api/tauri";
 import type {
   GithubAuthStatus,
   GithubDeviceCodeInfo,
@@ -73,6 +73,15 @@ export function GithubSettingsTab({
 
   // Quick sync form
   const [commitMsg, setCommitMsg] = useState("Update via Velox IDE");
+
+  const [isAndroid, setIsAndroid] = useState(false);
+
+  useEffect(() => {
+    void fsApi
+      .isMobilePlatform()
+      .then(setIsAndroid)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("velox.githubOAuthClientId", oauthClientId);
@@ -145,6 +154,63 @@ export function GithubSettingsTab({
   const handleOneClickConnect = async () => {
     setBusy(true);
     localStorage.removeItem("velox.githubSignedOut");
+
+    const bridge = (
+      window as unknown as {
+        VeloxAndroidUpdater?: {
+          startGithubAuth?: (url: string) => void;
+          openUrl?: (url: string) => void;
+        };
+        __veloxReceiveGithubToken?: (token: string) => void;
+        __veloxGithubAuthClosed?: () => void;
+      }
+    );
+
+    if (isAndroid || bridge.VeloxAndroidUpdater?.startGithubAuth) {
+      const authUrl =
+        "https://github.com/settings/tokens/new?description=Velox%20IDE%20Android&scopes=repo,read:user,workflow,delete_repo";
+
+      if (bridge.VeloxAndroidUpdater?.startGithubAuth) {
+        bridge.__veloxReceiveGithubToken = (token: string) => {
+          void githubApi
+            .loginPat(token)
+            .then((res) => {
+              setAuth(res);
+              setBusy(false);
+              onNotify(
+                isRu
+                  ? `Вход в GitHub выполнен: @${res.username}`
+                  : `Signed in to GitHub as @${res.username}`
+              );
+              void loadRepos();
+            })
+            .catch((err) => {
+              setBusy(false);
+              onNotify(String(err));
+            });
+        };
+        bridge.__veloxGithubAuthClosed = () => {
+          setBusy(false);
+        };
+        bridge.VeloxAndroidUpdater.startGithubAuth(authUrl);
+        return;
+      }
+
+      if (bridge.VeloxAndroidUpdater?.openUrl) {
+        bridge.VeloxAndroidUpdater.openUrl(authUrl);
+      } else {
+        window.open(authUrl, "_blank", "noopener,noreferrer");
+      }
+      setShowPatBox(true);
+      setBusy(false);
+      onNotify(
+        isRu
+          ? "Подтвердите доступ в GitHub и вставьте токен (на новых сборках Android подтянется автоматически)."
+          : "Authorize GitHub in browser."
+      );
+      return;
+    }
+
     try {
       const res = await githubApi.autoConnect(true);
       setAuth(res);
@@ -274,7 +340,12 @@ export function GithubSettingsTab({
   };
 
   const handleCloneRepo = async (repo: GithubRepoItem) => {
-    const parent = await pickWorkspaceFolder();
+    let parent: string | null = null;
+    if (isAndroid) {
+      parent = await fsApi.getMobileProjectsRoot().catch(() => null);
+    } else {
+      parent = await pickWorkspaceFolder();
+    }
     if (!parent) return;
     setBusy(true);
     try {

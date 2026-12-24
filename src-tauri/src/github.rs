@@ -849,10 +849,156 @@ pub async fn github_delete_repo(
     Ok(())
 }
 
+fn extract_owner_repo(repo_or_url: &str, default_user: Option<&str>) -> Option<String> {
+    let trimmed = repo_or_url.trim().trim_end_matches('/').trim_end_matches(".git");
+    if let Some(after) = trimmed.strip_prefix("https://github.com/").or_else(|| trimmed.strip_prefix("http://github.com/")) {
+        let parts: Vec<&str> = after.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 {
+            return Some(format!("{}/{}", parts[0], parts[1]));
+        }
+    }
+    if trimmed.contains('/') {
+        let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 {
+            return Some(format!("{}/{}", parts[0], parts[1]));
+        }
+    } else if let Some(u) = default_user {
+        if !trimmed.is_empty() && !u.trim().is_empty() {
+            return Some(format!("{}/{}", u.trim(), trimmed));
+        }
+    }
+    None
+}
+
+fn fnv1a64(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VeloxRepoMeta {
+    full_name: String,
+    branch: String,
+    hashes: std::collections::HashMap<String, String>,
+}
+
+async fn download_repo_via_api(
+    proxy_state: &ProxyState,
+    token: Option<&str>,
+    full_name: &str,
+    dest: &Path,
+) -> Result<(), String> {
+    let client = proxy_state.build_client(ProxyScope::Updater, Duration::from_secs(30))?;
+    let headers = github_headers(token)?;
+
+    // Fetch default branch
+    let repo_resp = client
+        .get(format!("{GITHUB_API_BASE}/repos/{full_name}"))
+        .headers(headers.clone())
+        .send()
+        .await
+        .map_err(|e| format!("Failed inspecting repo: {e}"))?;
+    if !repo_resp.status().is_success() {
+        let st = repo_resp.status();
+        let txt = repo_resp.text().await.unwrap_or_default();
+        return Err(format!("GitHub repo error ({st}): {txt}"));
+    }
+    let repo_val: Value = repo_resp
+        .json()
+        .await
+        .map_err(|e| format!("Parse repo info failed: {e}"))?;
+    let branch = repo_val
+        .get("default_branch")
+        .and_then(|v| v.as_str())
+        .unwrap_or("main")
+        .to_string();
+
+    // Fetch recursive tree
+    let tree_resp = client
+        .get(format!("{GITHUB_API_BASE}/repos/{full_name}/git/trees/{branch}?recursive=1"))
+        .headers(headers.clone())
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching repo tree: {e}"))?;
+
+    let mut file_paths: Vec<String> = Vec::new();
+    if tree_resp.status().is_success() {
+        if let Ok(tree_val) = tree_resp.json::<Value>().await {
+            if let Some(arr) = tree_val.get("tree").and_then(|t| t.as_array()) {
+                for node in arr {
+                    let typ = node.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    let size = node.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let path_str = node.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                    if typ == "blob" && !path_str.is_empty() && size <= 3_000_000 {
+                        file_paths.push(path_str.to_string());
+                        if file_paths.len() >= 450 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fs::create_dir_all(dest).map_err(|e| format!("Create destination folder error: {e}"))?;
+
+    let mut raw_headers = github_headers(token)?;
+    raw_headers.insert(
+        ACCEPT,
+        HeaderValue::from_static("application/vnd.github.raw+json"),
+    );
+
+    let mut hashes = std::collections::HashMap::new();
+    for chunk in file_paths.chunks(8) {
+        let mut futs = Vec::new();
+        for rel in chunk {
+            let cli = client.clone();
+            let hdr = raw_headers.clone();
+            let url = format!("{GITHUB_API_BASE}/repos/{full_name}/contents/{rel}?ref={branch}");
+            let rel_owned = rel.clone();
+            futs.push(tokio::spawn(async move {
+                let r = cli.get(&url).headers(hdr).send().await.ok()?;
+                if !r.status().is_success() {
+                    return None;
+                }
+                let bytes = r.bytes().await.ok()?;
+                Some((rel_owned, bytes.to_vec()))
+            }));
+        }
+        for handle in futs {
+            if let Ok(Some((rel, bytes))) = handle.await {
+                let out_path = dest.join(&rel);
+                if let Some(parent) = out_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::write(&out_path, &bytes).is_ok() {
+                    hashes.insert(rel, fnv1a64(&bytes));
+                }
+            }
+        }
+    }
+
+    let meta = VeloxRepoMeta {
+        full_name: full_name.to_string(),
+        branch,
+        hashes,
+    };
+    if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
+        let _ = fs::write(dest.join(".velox-github-meta.json"), meta_json.as_bytes());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn github_clone_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
+    proxy_state: State<'_, ProxyState>,
     repo_or_url: String,
     target_parent_dir: String,
     folder_name: Option<String>,
@@ -873,7 +1019,7 @@ pub async fn github_clone_repo(
 
     let parent = PathBuf::from(target_parent_dir.trim());
     if !parent.is_dir() {
-        return Err("Target directory does not exist.".to_string());
+        fs::create_dir_all(&parent).map_err(|_| "Target directory does not exist.".to_string())?;
     }
     let derived_name = folder_name
         .filter(|s| !s.trim().is_empty())
@@ -887,39 +1033,67 @@ pub async fn github_clone_repo(
         });
     let dest = parent.join(&derived_name);
     let dest_str = dest.to_string_lossy().replace('\\', "/");
-    let tok = auth.map(|a| a.token);
+    let tok = auth.as_ref().map(|a| a.token.clone());
 
-    tokio::task::spawn_blocking(move || {
-        let args = vec!["clone".to_string(), url, dest_str.clone()];
-        run_git_authed(None, &args, tok.as_deref())?;
+    if check_cmd_exists("git", &["--version"]) {
+        tokio::task::spawn_blocking(move || {
+            let args = vec!["clone".to_string(), url, dest_str.clone()];
+            run_git_authed(None, &args, tok.as_deref())?;
+            Ok(dest_str)
+        })
+        .await
+        .map_err(|e| format!("Clone task error: {e}"))?
+    } else {
+        let full_name = extract_owner_repo(
+            &repo_or_url,
+            auth.as_ref().map(|a| a.username.as_str()),
+        )
+        .ok_or("Could not determine owner/repo for API download.")?;
+        download_repo_via_api(&proxy_state, tok.as_deref(), &full_name, &dest).await?;
         Ok(dest_str)
-    })
-    .await
-    .map_err(|e| format!("Clone task error: {e}"))?
+    }
 }
 
 #[tauri::command]
 pub async fn github_pull_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
+    proxy_state: State<'_, ProxyState>,
     repo_path: String,
 ) -> Result<String, String> {
     let tok = state.load_or_read(&app).map(|a| a.token);
-    tokio::task::spawn_blocking(move || {
-        run_git_authed(
-            Some(&repo_path),
-            &["pull".to_string(), "--ff-only".to_string()],
-            tok.as_deref(),
-        )
-    })
-    .await
-    .map_err(|e| format!("Pull task failed: {e}"))?
+    if check_cmd_exists("git", &["--version"]) && Path::new(&repo_path).join(".git").exists() {
+        return tokio::task::spawn_blocking(move || {
+            run_git_authed(
+                Some(&repo_path),
+                &["pull".to_string(), "--ff-only".to_string()],
+                tok.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| format!("Pull task failed: {e}"))?;
+    }
+
+    let meta_path = Path::new(&repo_path).join(".velox-github-meta.json");
+    let meta_raw = fs::read_to_string(&meta_path)
+        .map_err(|_| "Not a Git repo and no GitHub metadata found.".to_string())?;
+    let meta: VeloxRepoMeta =
+        serde_json::from_str(&meta_raw).map_err(|e| format!("Invalid repo metadata: {e}"))?;
+    download_repo_via_api(
+        &proxy_state,
+        tok.as_deref(),
+        &meta.full_name,
+        Path::new(&repo_path),
+    )
+    .await?;
+    Ok(format!("Pulled latest files from {}", meta.full_name))
 }
 
 #[tauri::command]
 pub async fn github_push_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
+    proxy_state: State<'_, ProxyState>,
     repo_path: String,
     commit_message: Option<String>,
     stage_all: bool,
@@ -932,57 +1106,119 @@ pub async fn github_push_repo(
         .as_ref()
         .map(|a| a.name.clone().unwrap_or_else(|| a.username.clone()));
 
-    tokio::task::spawn_blocking(move || {
-        let mut logs = Vec::new();
-        if stage_all {
-            let _ = run_git_authed(Some(&repo_path), &["add".to_string(), "-A".to_string()], None)?;
-        }
-        if let Some(msg) = commit_message.filter(|s| !s.trim().is_empty()) {
-            let status_out = run_git_authed(
-                Some(&repo_path),
-                &["status".to_string(), "--porcelain".to_string()],
-                None,
-            )?;
-            if status_out != "OK" {
-                let mut c_args = Vec::new();
-                if let Some(ref name) = author_name {
-                    c_args.push("-c".to_string());
-                    c_args.push(format!("user.name={name}"));
-                }
-                c_args.push("commit".to_string());
-                c_args.push("-m".to_string());
-                c_args.push(msg.trim().to_string());
-                let res = run_git_authed(Some(&repo_path), &c_args, None)?;
-                logs.push(res);
+    if check_cmd_exists("git", &["--version"]) && Path::new(&repo_path).join(".git").exists() {
+        return tokio::task::spawn_blocking(move || {
+            let mut logs = Vec::new();
+            if stage_all {
+                let _ = run_git_authed(Some(&repo_path), &["add".to_string(), "-A".to_string()], None)?;
             }
-        }
-        let rem = remote.unwrap_or_else(|| "origin".to_string());
-        let br = match branch.filter(|s| !s.trim().is_empty()) {
-            Some(b) => b,
-            None => {
-                let b_res = run_git_authed(
+            if let Some(msg) = commit_message.filter(|s| !s.trim().is_empty()) {
+                let status_out = run_git_authed(
                     Some(&repo_path),
-                    &["rev-parse".to_string(), "--abbrev-ref".to_string(), "HEAD".to_string()],
+                    &["status".to_string(), "--porcelain".to_string()],
                     None,
-                )
-                .unwrap_or_else(|_| "main".to_string());
-                if b_res == "OK" || b_res == "HEAD" {
-                    "main".to_string()
-                } else {
-                    b_res
+                )?;
+                if status_out != "OK" {
+                    let mut c_args = Vec::new();
+                    if let Some(ref name) = author_name {
+                        c_args.push("-c".to_string());
+                        c_args.push(format!("user.name={name}"));
+                    }
+                    c_args.push("commit".to_string());
+                    c_args.push("-m".to_string());
+                    c_args.push(msg.trim().to_string());
+                    let res = run_git_authed(Some(&repo_path), &c_args, None)?;
+                    logs.push(res);
                 }
             }
-        };
-        let push_res = run_git_authed(
-            Some(&repo_path),
-            &["push".to_string(), "-u".to_string(), rem, br],
-            tok.as_deref(),
-        )?;
-        logs.push(push_res);
-        Ok(logs.join("\n"))
+            let rem = remote.unwrap_or_else(|| "origin".to_string());
+            let br = match branch.filter(|s| !s.trim().is_empty()) {
+                Some(b) => b,
+                None => {
+                    let b_res = run_git_authed(
+                        Some(&repo_path),
+                        &["rev-parse".to_string(), "--abbrev-ref".to_string(), "HEAD".to_string()],
+                        None,
+                    )
+                    .unwrap_or_else(|_| "main".to_string());
+                    if b_res == "OK" || b_res == "HEAD" {
+                        "main".to_string()
+                    } else {
+                        b_res
+                    }
+                }
+            };
+            let push_res = run_git_authed(
+                Some(&repo_path),
+                &["push".to_string(), "-u".to_string(), rem, br],
+                tok.as_deref(),
+            )?;
+            logs.push(push_res);
+            Ok(logs.join("\n"))
+        })
+        .await
+        .map_err(|e| format!("Push task failed: {e}"))?;
+    }
+
+    // Android / API-only push fallback: commit changed files against .velox-github-meta.json
+    let meta_path = Path::new(&repo_path).join(".velox-github-meta.json");
+    let meta_raw = fs::read_to_string(&meta_path)
+        .map_err(|_| "git CLI unavailable and no .velox-github-meta.json in folder.".to_string())?;
+    let mut meta: VeloxRepoMeta =
+        serde_json::from_str(&meta_raw).map_err(|e| format!("Invalid repo metadata: {e}"))?;
+    let msg = commit_message
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Update from Velox IDE (Mobile)".to_string());
+    let target_branch = branch.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| meta.branch.clone());
+
+    let root = Path::new(&repo_path);
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .max_depth(Some(8))
+        .build();
+
+    let mut pushed_count = 0usize;
+    for entry in walker.flatten() {
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let p = entry.path();
+        if let Ok(rel_path) = p.strip_prefix(root) {
+            let rel = rel_path.to_string_lossy().replace('\\', "/");
+            if rel == ".velox-github-meta.json" || rel.starts_with(".git/") {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(p) {
+                let h = fnv1a64(&bytes);
+                if meta.hashes.get(&rel) != Some(&h) {
+                    if let Ok(text) = String::from_utf8(bytes) {
+                        github_write_remote_file(
+                            app.clone(),
+                            state.clone(),
+                            proxy_state.clone(),
+                            meta.full_name.clone(),
+                            rel.clone(),
+                            text,
+                            msg.clone(),
+                            Some(target_branch.clone()),
+                        )
+                        .await?;
+                        meta.hashes.insert(rel, h);
+                        pushed_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
+        let _ = fs::write(&meta_path, meta_json.as_bytes());
+    }
+    Ok(if pushed_count == 0 {
+        "No changed files to push.".to_string()
+    } else {
+        format!("Pushed {pushed_count} file(s) to {} ({target_branch})", meta.full_name)
     })
-    .await
-    .map_err(|e| format!("Push task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -995,14 +1231,15 @@ pub async fn github_publish_workspace(
     description: Option<String>,
     private: bool,
 ) -> Result<GithubRepoItem, String> {
+    let use_git = check_cmd_exists("git", &["--version"]);
     let created = github_create_repo(
         app.clone(),
         state.clone(),
-        proxy_state,
+        proxy_state.clone(),
         repo_name,
         description,
         private,
-        false,
+        !use_git,
     )
     .await?;
 
@@ -1010,69 +1247,94 @@ pub async fn github_publish_workspace(
     let clone_url = created.clone_url.clone();
     let ws = workspace_path.clone();
 
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let is_git = Path::new(&ws).join(".git").exists();
-        if !is_git {
-            run_git_authed(Some(&ws), &["init".to_string()], None)?;
+    if use_git {
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let is_git = Path::new(&ws).join(".git").exists();
+            if !is_git {
+                run_git_authed(Some(&ws), &["init".to_string()], None)?;
+                let _ = run_git_authed(
+                    Some(&ws),
+                    &["branch".to_string(), "-M".to_string(), "main".to_string()],
+                    None,
+                );
+            }
+            let has_origin = run_git_authed(
+                Some(&ws),
+                &["remote".to_string(), "get-url".to_string(), "origin".to_string()],
+                None,
+            )
+            .is_ok();
+            if has_origin {
+                run_git_authed(
+                    Some(&ws),
+                    &[
+                        "remote".to_string(),
+                        "set-url".to_string(),
+                        "origin".to_string(),
+                        clone_url,
+                    ],
+                    None,
+                )?;
+            } else {
+                run_git_authed(
+                    Some(&ws),
+                    &[
+                        "remote".to_string(),
+                        "add".to_string(),
+                        "origin".to_string(),
+                        clone_url,
+                    ],
+                    None,
+                )?;
+            }
+            run_git_authed(Some(&ws), &["add".to_string(), "-A".to_string()], None)?;
             let _ = run_git_authed(
                 Some(&ws),
-                &["branch".to_string(), "-M".to_string(), "main".to_string()],
+                &[
+                    "commit".to_string(),
+                    "-m".to_string(),
+                    "Initial commit from Velox IDE".to_string(),
+                ],
                 None,
             );
+            run_git_authed(
+                Some(&ws),
+                &[
+                    "push".to_string(),
+                    "-u".to_string(),
+                    "origin".to_string(),
+                    "HEAD".to_string(),
+                ],
+                tok.as_deref(),
+            )?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Publish workspace failed: {e}"))??;
+    } else {
+        let meta = VeloxRepoMeta {
+            full_name: created.full_name.clone(),
+            branch: created.default_branch.clone(),
+            hashes: std::collections::HashMap::new(),
+        };
+        if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
+            let _ = fs::write(
+                Path::new(&ws).join(".velox-github-meta.json"),
+                meta_json.as_bytes(),
+            );
         }
-        let has_origin = run_git_authed(
-            Some(&ws),
-            &["remote".to_string(), "get-url".to_string(), "origin".to_string()],
+        github_push_repo(
+            app,
+            state,
+            proxy_state,
+            ws,
+            Some("Initial commit from Velox IDE (Android)".to_string()),
+            true,
             None,
+            Some(created.default_branch.clone()),
         )
-        .is_ok();
-        if has_origin {
-            run_git_authed(
-                Some(&ws),
-                &[
-                    "remote".to_string(),
-                    "set-url".to_string(),
-                    "origin".to_string(),
-                    clone_url,
-                ],
-                None,
-            )?;
-        } else {
-            run_git_authed(
-                Some(&ws),
-                &[
-                    "remote".to_string(),
-                    "add".to_string(),
-                    "origin".to_string(),
-                    clone_url,
-                ],
-                None,
-            )?;
-        }
-        run_git_authed(Some(&ws), &["add".to_string(), "-A".to_string()], None)?;
-        let _ = run_git_authed(
-            Some(&ws),
-            &[
-                "commit".to_string(),
-                "-m".to_string(),
-                "Initial commit from Velox IDE".to_string(),
-            ],
-            None,
-        );
-        run_git_authed(
-            Some(&ws),
-            &[
-                "push".to_string(),
-                "-u".to_string(),
-                "origin".to_string(),
-                "HEAD".to_string(),
-            ],
-            tok.as_deref(),
-        )?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| format!("Publish workspace failed: {e}"))??;
+        .await?;
+    }
 
     Ok(created)
 }

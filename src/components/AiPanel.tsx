@@ -772,9 +772,18 @@ export function AiPanel({
         ).slice(0, 20000);
       }
       if (name === "github_clone_repo") {
+        let targetDir = String(args.targetParentDir ?? "");
+        if (!targetDir || targetDir === ".") {
+          const isMob = await fsApi.isMobilePlatform().catch(() => false);
+          if (isMob) {
+            targetDir = await fsApi.getMobileProjectsRoot();
+          } else {
+            targetDir = workspacePath ?? ".";
+          }
+        }
         const cloned = await githubApi.cloneRepo({
           repoOrUrl: String(args.repoOrUrl ?? ""),
-          targetParentDir: String(args.targetParentDir ?? workspacePath ?? "."),
+          targetParentDir: targetDir,
           folderName: args.folderName ? String(args.folderName) : undefined,
         });
         if (args.openInWorkspace && onOpenFolderPath) {
