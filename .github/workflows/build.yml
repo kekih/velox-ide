@@ -465,6 +465,7 @@ jobs:
       - name: Build ARM64 PRoot & Loader for Android Linux Subsystem (NDK r27)
         run: |
           set -euo pipefail
+          ROOT_DIR="$(pwd)"
           TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
           export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
@@ -510,8 +511,8 @@ jobs:
             'Checking for HAVE_INCOHERENT_MMAP: OK' \
             'Checking getconf large file support flags work: OK' \
             > cross-answers.txt
-          python3 ./buildtools/bin/waf configure --prefix="$STAGE" --disable-rpath --disable-python --cross-compile --cross-answers=cross-answers.txt
-          python3 ./buildtools/bin/waf build -j"$(nproc)"
+          ./configure --prefix="$STAGE" --disable-rpath --disable-python --cross-compile --cross-answers=cross-answers.txt
+          make -j"$(nproc)"
           "$AR" rcu "$STAGE/lib/libtalloc.a" bin/default/talloc*.o
           "$RANLIB" "$STAGE/lib/libtalloc.a"
           cp -f talloc.h "$STAGE/include/"
@@ -526,7 +527,7 @@ jobs:
             LDFLAGS="-L$STAGE/lib -ltalloc -Wl,-z,noexecstack" \
             proot loader/loader
 
-          JNIDIR="src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
+          JNIDIR="$ROOT_DIR/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$JNIDIR"
           cp -f src/proot "$JNIDIR/libproot.so"
           cp -f src/loader/loader "$JNIDIR/libproot-loader.so"
