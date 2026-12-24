@@ -179,11 +179,12 @@ fn compute_dir_size_mb(path: &Path) -> f64 {
         }
         if let Ok(entries) = fs::read_dir(&dir) {
             for entry in entries.flatten() {
-                if let Ok(meta) = entry.symlink_metadata() {
+                let p = entry.path();
+                if let Ok(meta) = fs::symlink_metadata(&p) {
                     if meta.is_file() {
                         total_bytes += meta.len();
                     } else if meta.file_type().is_dir() {
-                        stack.push(entry.path());
+                        stack.push(p);
                     }
                 }
             }
@@ -285,13 +286,14 @@ fn effective_proxy_url(cfg: &LinuxConfig, proxy_state: &ProxyState) -> Option<St
                 .trim_start_matches("https://")
                 .trim_start_matches("socks5://")
                 .trim_start_matches("socks5h://");
-            let auth = match (
-                ide_cfg.username.as_deref().map(str::trim),
-                ide_cfg.password.as_deref(),
-            ) {
-                (Some(u), Some(p)) if !u.is_empty() => format!("{u}:{p}@"),
-                (Some(u), None) if !u.is_empty() => format!("{u}@"),
-                _ => String::new(),
+            let u = ide_cfg.username.trim();
+            let p = ide_cfg.password.as_str();
+            let auth = if !u.is_empty() && !p.is_empty() {
+                format!("{u}:{p}@")
+            } else if !u.is_empty() {
+                format!("{u}@")
+            } else {
+                String::new()
             };
             return Some(format!("{proto}://{auth}{clean_host}:{}", ide_cfg.port));
         }
@@ -1293,7 +1295,7 @@ pub async fn linux_exec(
     tauri::async_runtime::spawn_blocking(move || {
         // Temporary local ProxyState wrapping current snapshot for sync helper
         let snap_proxy = ProxyState::new();
-        let _ = snap_proxy.update_config(ide_proxy);
+        snap_proxy.set_config(ide_proxy);
         let temp_state = LinuxState {
             config: Mutex::new(cfg_clone),
             running_children: map_clone,

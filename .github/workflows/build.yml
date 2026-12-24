@@ -513,7 +513,7 @@ jobs:
             > cross-answers.txt
           ./configure --prefix="$STAGE" --disable-rpath --disable-python --cross-compile --cross-answers=cross-answers.txt
           make -j"$(nproc)"
-          "$AR" rcu "$STAGE/lib/libtalloc.a" bin/default/talloc*.o
+          find bin/default -name "*.o" ! -name "*test*" -exec "$AR" rcu "$STAGE/lib/libtalloc.a" {} +
           "$RANLIB" "$STAGE/lib/libtalloc.a"
           cp -f talloc.h "$STAGE/include/"
 
@@ -532,6 +532,7 @@ jobs:
           mkdir -p "$JNIDIR"
           cp -f src/proot "$JNIDIR/libproot.so"
           cp -f src/loader/loader "$JNIDIR/libproot-loader.so"
+          if [ -f src/loader/loader-m32 ]; then cp -f src/loader/loader-m32 "$JNIDIR/libproot-loader32.so"; fi
           "$STRIP" "$JNIDIR/libproot.so" || true
           "$STRIP" "$JNIDIR/libproot-loader.so" || true
           chmod 755 "$JNIDIR/libproot.so" "$JNIDIR/libproot-loader.so"
