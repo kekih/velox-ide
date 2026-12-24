@@ -4,6 +4,23 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-24
+
+### Fixed
+- **Persistent AI Agent Execution (Zero Unmount & Background Continuation) ([App.tsx](src/App.tsx), [AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs)):**
+  - Kept `<AiPanel>`, the desktop sidebar container, and the mobile navigation drawer persistently mounted (hidden cleanly via CSS instead of conditionally unmounting), so closing chat, hiding the drawer, or switching Explorer/Git/Terminal/Settings views never stops or aborts an active AI Agent run.
+  - Added a live pulsing indicator on the Activity Bar and Mobile Header when the AI Agent is working in the background.
+  - Raised the agent tool loop cap from 10 to 40 turns, added automatic token-limit continuation (`finish_reason` / `max_tokens`), increased stream request timeout to 900s, added trailing-line/non-SSE JSON gateway fallback + automatic retry on transient stream drops, and added a one-click **"Продолжить задачу"** button when the 40-turn cap is reached.
+
+### Added
+- **Mobile-Exclusive Linux Container Subsystem (`Debian 12` & `Ubuntu 24.04`) ([linux.rs](src-tauri/src/linux.rs), [LinuxSettingsTab.tsx](src/components/LinuxSettingsTab.tsx), [.github/workflows/build.yml](.github/workflows/build.yml)):**
+  - Built a mobile-exclusive (`cfg!(target_os = "android")`) Linux container subsystem supporting one-click installation of **Ubuntu 24.04 LTS ARM64** or **Debian 12 Bookworm ARM64** rootfs tarballs, with pure-Rust `.tar.gz`/`.tar.xz` extraction and NDK-compiled static `libproot.so` + `libproot-loader.so` (`android:extractNativeLibs="true"`).
+  - Added the **Linux (Debian / Ubuntu)** settings tab exclusive to phones: distro switcher/installer with live progress, DNS resolver presets (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, custom), Android VPN compatibility modes (`system_tun`, `dns_bypass`, `split_route`, custom MTU & `PROOT_NO_SECCOMP`), container HTTP/SOCKS proxy (plus auto-sync with Velox IDE Proxy & APT proxy config), `root` password configuration (`chpasswd`), workspace/sdcard mounts, built-in container filesystem browser, and foreground/background hosting server runner.
+  - Integrated Linux container shell into Android Terminal (`+ Linux` tab & `linux` / `exit` commands) and added `linux_status`, `linux_exec`, `linux_stop_server`, and `linux_list_files` tools for the AI Agent.
+- **Mobile Workspace Folder Switcher & File/Folder Moving ([fs_ops.rs](src-tauri/src/fs_ops.rs), [FileTree.tsx](src/components/FileTree.tsx), [MobileToolbar.tsx](src/components/MobileToolbar.tsx), [AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Upgraded the phone workspace picker with full directory navigation (`..`, `Projects`, `/sdcard`, current path), custom path entry, subfolder selection, and new folder creation, plus a direct Explorer header button to switch workspace folders at any time.
+  - Added `move_entry` (with recursive cross-device fallback) and a touch-friendly **Move to Folder** modal in `FileTree` (syncing open editor tabs automatically), **"Set as Workspace Folder"** action on directories, and the `move_file` AI Agent tool.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

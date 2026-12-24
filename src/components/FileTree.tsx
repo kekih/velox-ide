@@ -3,12 +3,15 @@ import {
   ChevronDown,
   ChevronRight,
   FilePlus,
+  FolderInput,
+  FolderOpen,
   FolderPlus,
   Minus,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import { fsApi } from "../api/tauri";
 import type { FileEntry, GitFileStatus, VeloxSettings } from "../types";
@@ -23,6 +26,8 @@ interface FileTreeProps {
   settings: VeloxSettings;
   onOpenFile: (path: string) => void;
   onOpenFolder: () => void;
+  onSetWorkspacePath?: (path: string) => void;
+  onEntryMoved?: (oldPath: string, newPath: string) => void;
   onNotify: (msg: string) => void;
   onWorkspaceChanged: () => void;
 }
@@ -36,6 +41,8 @@ interface TreeNodeProps {
   refreshToken: number;
   settings: VeloxSettings;
   onOpenFile: (path: string) => void;
+  onRequestMove: (entry: FileEntry) => void;
+  onSetWorkspacePath?: (path: string) => void;
   onNotify: (msg: string) => void;
   onChanged: () => void;
 }
@@ -49,6 +56,8 @@ function TreeNode({
   refreshToken,
   settings,
   onOpenFile,
+  onRequestMove,
+  onSetWorkspacePath,
   onNotify,
   onChanged,
 }: TreeNodeProps) {
@@ -209,8 +218,38 @@ function TreeNode({
               >
                 <FolderPlus size={12} />
               </button>
+              {onSetWorkspacePath && (
+                <button
+                  className="icon-mini-btn"
+                  title={
+                    settings.language === "ru"
+                      ? "Открыть как рабочую папку"
+                      : "Set as Workspace Folder"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSetWorkspacePath(entry.path);
+                  }}
+                >
+                  <FolderOpen size={12} />
+                </button>
+              )}
             </>
           )}
+          <button
+            className="icon-mini-btn"
+            title={
+              settings.language === "ru"
+                ? "Переместить в папку..."
+                : "Move to Folder..."
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestMove(entry);
+            }}
+          >
+            <FolderInput size={12} />
+          </button>
           <button className="icon-mini-btn" title="Rename" onClick={handleRename}>
             <Pencil size={12} />
           </button>
@@ -241,6 +280,8 @@ function TreeNode({
                 refreshToken={refreshToken}
                 settings={settings}
                 onOpenFile={onOpenFile}
+                onRequestMove={onRequestMove}
+                onSetWorkspacePath={onSetWorkspacePath}
                 onNotify={onNotify}
                 onChanged={onChanged}
               />
@@ -260,11 +301,18 @@ export function FileTree({
   settings,
   onOpenFile,
   onOpenFolder,
+  onSetWorkspacePath,
+  onEntryMoved,
   onNotify,
   onWorkspaceChanged,
 }: FileTreeProps) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [moveTarget, setMoveTarget] = useState<FileEntry | null>(null);
+  const [moveDirs, setMoveDirs] = useState<Array<{ label: string; path: string }>>([]);
+  const [moveFilter, setMoveFilter] = useState("");
+  const [moveCustomDest, setMoveCustomDest] = useState("");
+  const [movingBusy, setMovingBusy] = useState(false);
 
   const loadRoot = useCallback(async () => {
     if (!workspacePath) {
@@ -314,37 +362,104 @@ export function FileTree({
     }
   };
 
+  const openMoveDialog = async (entry: FileEntry) => {
+    if (!workspacePath) return;
+    setMoveTarget(entry);
+    setMoveFilter("");
+    const currentParent = entry.path.slice(0, entry.path.lastIndexOf("/")) || workspacePath;
+    setMoveCustomDest(currentParent);
+    try {
+      const dirs = await fsApi.listWorkspaceDirs(workspacePath, 800);
+      const filtered = [
+        {
+          label:
+            settings.language === "ru"
+              ? `/ (Корень проекта: ${folderTitle})`
+              : `/ (Workspace Root: ${folderTitle})`,
+          path: workspacePath,
+        },
+        ...dirs
+          .filter(
+            (d) =>
+              d.path !== entry.path &&
+              !d.path.startsWith(entry.path + "/")
+          )
+          .map((d) => ({
+            label: `/${d.relativePath}`,
+            path: d.path,
+          })),
+      ];
+      setMoveDirs(filtered);
+    } catch {
+      setMoveDirs([{ label: workspacePath, path: workspacePath }]);
+    }
+  };
+
+  const executeMove = async (destDir: string) => {
+    if (!moveTarget || !destDir.trim()) return;
+    setMovingBusy(true);
+    try {
+      const newPath = await fsApi.moveEntry(moveTarget.path, destDir.trim());
+      const oldPath = moveTarget.path;
+      setMoveTarget(null);
+      onEntryMoved?.(oldPath, newPath);
+      onWorkspaceChanged();
+      onNotify(
+        settings.language === "ru"
+          ? `Перемещено в ${destDir.trim()}`
+          : `Moved to ${destDir.trim()}`
+      );
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setMovingBusy(false);
+    }
+  };
+
   return (
     <div className="sidebar-pane">
       <div className="sidebar-header">
         <span className="sidebar-title" title={workspacePath ?? ""}>
           {s.explorerTitle} · {folderTitle}
         </span>
-        {workspacePath && (
-          <div className="sidebar-actions">
-            <button
-              className="icon-btn"
-              title={s.newFile}
-              onClick={() => createRootItem(false)}
-            >
-              <FilePlus size={14} />
-            </button>
-            <button
-              className="icon-btn"
-              title={s.newFolder}
-              onClick={() => createRootItem(true)}
-            >
-              <FolderPlus size={14} />
-            </button>
-            <button
-              className="icon-btn"
-              title={s.refresh}
-              onClick={onWorkspaceChanged}
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        )}
+        <div className="sidebar-actions">
+          <button
+            className="icon-btn"
+            title={
+              settings.language === "ru"
+                ? "Сменить рабочую папку..."
+                : "Change Workspace Folder..."
+            }
+            onClick={onOpenFolder}
+          >
+            <FolderOpen size={14} />
+          </button>
+          {workspacePath && (
+            <>
+              <button
+                className="icon-btn"
+                title={s.newFile}
+                onClick={() => createRootItem(false)}
+              >
+                <FilePlus size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                title={s.newFolder}
+                onClick={() => createRootItem(true)}
+              >
+                <FolderPlus size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                title={s.refresh}
+                onClick={onWorkspaceChanged}
+              >
+                <RefreshCw size={14} />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {!workspacePath ? (
@@ -370,11 +485,87 @@ export function FileTree({
                 refreshToken={refreshToken}
                 settings={settings}
                 onOpenFile={onOpenFile}
+                onRequestMove={(item) => void openMoveDialog(item)}
+                onSetWorkspacePath={onSetWorkspacePath}
                 onNotify={onNotify}
                 onChanged={onWorkspaceChanged}
               />
             ))
           )}
+        </div>
+      )}
+
+      {moveTarget && (
+        <div className="modal-backdrop" onClick={() => !movingBusy && setMoveTarget(null)}>
+          <div className="idea-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="idea-modal-header">
+              <div className="idea-modal-title">
+                <FolderInput size={16} color="var(--accent)" />
+                <span>
+                  {settings.language === "ru"
+                    ? `Переместить «${moveTarget.name}»`
+                    : `Move "${moveTarget.name}"`}
+                </span>
+              </div>
+              <button
+                className="icon-btn"
+                disabled={movingBusy}
+                onClick={() => setMoveTarget(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="idea-modal-body">
+              <input
+                type="text"
+                className="setting-text-input"
+                placeholder={
+                  settings.language === "ru"
+                    ? "Поиск папки..."
+                    : "Filter folders..."
+                }
+                value={moveFilter}
+                onChange={(e) => setMoveFilter(e.target.value)}
+              />
+              <div className="idea-item-list" style={{ maxHeight: "220px" }}>
+                {moveDirs
+                  .filter((d) =>
+                    d.label.toLowerCase().includes(moveFilter.toLowerCase())
+                  )
+                  .map((d) => (
+                    <button
+                      key={d.path}
+                      className="quick-open-item"
+                      disabled={movingBusy}
+                      onClick={() => void executeMove(d.path)}
+                    >
+                      <FolderOpen size={14} color="var(--accent)" />
+                      <span className="quick-open-name">{d.label}</span>
+                    </button>
+                  ))}
+              </div>
+              <div className="idea-inline-input" style={{ marginTop: "8px" }}>
+                <input
+                  type="text"
+                  className="setting-text-input"
+                  placeholder={
+                    settings.language === "ru"
+                      ? "Или введите путь целевой папки..."
+                      : "Or enter target folder path..."
+                  }
+                  value={moveCustomDest}
+                  onChange={(e) => setMoveCustomDest(e.target.value)}
+                />
+                <button
+                  className="primary-btn"
+                  disabled={movingBusy || !moveCustomDest.trim()}
+                  onClick={() => void executeMove(moveCustomDest)}
+                >
+                  {settings.language === "ru" ? "Переместить" : "Move"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

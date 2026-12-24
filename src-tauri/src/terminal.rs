@@ -269,6 +269,7 @@ mod android_shell {
         cwd: PathBuf,
         line_buf: String,
         app: AppHandle,
+        linux_mode: bool,
     }
 
     pub struct PtyState {
@@ -306,17 +307,71 @@ mod android_shell {
         );
     }
 
-    fn prompt_str(cwd: &Path) -> String {
-        let name = cwd
+    fn prompt_str(session: &AndroidSession) -> String {
+        let name = session
+            .cwd
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("velox");
-        format!("\r\n\x1b[36mvelox\x1b[0m:\x1b[33m{name}\x1b[0m$ ")
+        if session.linux_mode {
+            format!("\r\n\x1b[32mlinux\x1b[0m:\x1b[33m{name}\x1b[0m# ")
+        } else {
+            format!("\r\n\x1b[36mvelox\x1b[0m:\x1b[33m{name}\x1b[0m$ ")
+        }
+    }
+
+    fn run_in_linux(session: &AndroidSession, id: &str, command: &str) {
+        let linux_state = session.app.state::<crate::linux::LinuxState>();
+        let proxy_state = session.app.state::<crate::proxy::ProxyState>();
+        match crate::linux::exec_in_container_sync(
+            &session.app,
+            &linux_state,
+            &proxy_state,
+            command,
+            None,
+            Some(session.cwd.to_string_lossy().to_string()),
+        ) {
+            Ok(res) => {
+                let s_out = res.stdout.replace('\n', "\r\n");
+                let s_err = res.stderr.replace('\n', "\r\n");
+                if !s_out.is_empty() {
+                    emit_out(&session.app, id, format!("\r\n{s_out}"));
+                }
+                if !s_err.is_empty() {
+                    emit_out(&session.app, id, format!("\r\n\x1b[31m{s_err}\x1b[0m"));
+                }
+            }
+            Err(e) => {
+                emit_out(&session.app, id, format!("\r\n\x1b[31mLinux container error: {e}\x1b[0m\r\n"));
+            }
+        }
     }
 
     fn run_android_command(session: &mut AndroidSession, id: &str, raw_cmd: &str) {
         let trimmed = raw_cmd.trim();
         if trimmed.is_empty() {
+            return;
+        }
+        if session.linux_mode {
+            if trimmed == "exit" || trimmed == "logout" {
+                session.linux_mode = false;
+                emit_out(&session.app, id, "\r\nExited Linux container shell.\r\n".to_string());
+                return;
+            }
+            run_in_linux(session, id, trimmed);
+            return;
+        }
+        if trimmed == "linux" || trimmed == "ubuntu" || trimmed == "debian" {
+            session.linux_mode = true;
+            emit_out(
+                &session.app,
+                id,
+                "\r\nEntered Linux container shell (type 'exit' to leave).\r\n".to_string(),
+            );
+            return;
+        }
+        if let Some(rest) = trimmed.strip_prefix("linux ") {
+            run_in_linux(session, id, rest);
             return;
         }
         let mut parts = trimmed.split_whitespace();
@@ -328,7 +383,7 @@ mod android_shell {
                 emit_out(
                     &session.app,
                     id,
-                    "\r\nVelox Android Shell (built-in + /system/bin/sh)\r\nBuilt-ins: help, pwd, cd, ls, cat, mkdir, touch, rm, echo, clear, uname\r\n".to_string(),
+                    "\r\nVelox Android 15 Shell (+ Debian/Ubuntu Linux Container)\r\nBuilt-ins: help, pwd, cd, ls, cat, mkdir, touch, rm, echo, clear, uname\r\nLinux: type 'linux' to enter Debian/Ubuntu shell or 'linux <cmd>' to run a command inside Linux.\r\n".to_string(),
                 );
             }
             "clear" => {
@@ -465,7 +520,7 @@ mod android_shell {
         cwd: Option<String>,
         _cols: u16,
         _rows: u16,
-        _shell_override: Option<String>,
+        shell_override: Option<String>,
     ) -> Result<(), String> {
         let resolved_cwd = cwd
             .map(PathBuf::from)
@@ -473,24 +528,36 @@ mod android_shell {
             .or_else(|| app.path().app_data_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/"));
 
-        let welcome = format!(
-            "Velox Android 15 Shell (type 'help' for commands){}",
-            prompt_str(&resolved_cwd)
-        );
+        let use_linux = shell_override
+            .as_deref()
+            .map(|s| s.trim().eq_ignore_ascii_case("linux"))
+            .unwrap_or(false);
+
+        let session = AndroidSession {
+            cwd: resolved_cwd,
+            line_buf: String::new(),
+            app: app.clone(),
+            linux_mode: use_linux,
+        };
+
+        let welcome = if use_linux {
+            format!(
+                "Velox Linux Container Shell (type 'exit' to return){}",
+                prompt_str(&session)
+            )
+        } else {
+            format!(
+                "Velox Android 15 Shell (type 'help' or 'linux' for Debian/Ubuntu){}",
+                prompt_str(&session)
+            )
+        };
         emit_out(&app, &id, welcome);
 
         let mut sessions = state
             .sessions
             .lock()
             .map_err(|_| "Terminal state lock poisoned".to_string())?;
-        sessions.insert(
-            id,
-            AndroidSession {
-                cwd: resolved_cwd,
-                line_buf: String::new(),
-                app,
-            },
-        );
+        sessions.insert(id, session);
         Ok(())
     }
 
@@ -509,7 +576,7 @@ mod android_shell {
                 '\r' | '\n' => {
                     let line = std::mem::take(&mut session.line_buf);
                     run_android_command(session, &id, &line);
-                    let p = prompt_str(&session.cwd);
+                    let p = prompt_str(session);
                     emit_out(&session.app, &id, p);
                 }
                 '\x7f' | '\x08' => {
@@ -519,7 +586,7 @@ mod android_shell {
                 }
                 '\x03' => {
                     session.line_buf.clear();
-                    let p = format!("^C{}", prompt_str(&session.cwd));
+                    let p = format!("^C{}", prompt_str(session));
                     emit_out(&session.app, &id, p);
                 }
                 c if !c.is_control() => {

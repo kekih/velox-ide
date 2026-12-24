@@ -14,7 +14,10 @@ use tokio_tungstenite::{
     tungstenite::{protocol::WebSocketConfig, Message},
 };
 
-use crate::{ai, android, collab, fs_ops, git, github, java, mcp, proxy, python, settings, terminal, updater};
+use crate::{
+    ai, android, collab, fs_ops, git, github, java, linux, lsp, mcp, proxy, python, settings,
+    terminal, updater,
+};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -689,10 +692,22 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             s_req(&args, "oldPath")?,
             s_req(&args, "newPath")?,
         )),
+        "move_entry" => to_json(fs_ops::move_entry(
+            s_req(&args, "sourcePath")?,
+            s_req(&args, "targetDir")?,
+        )),
         "delete_entry" => to_json(fs_ops::delete_entry(s_req(&args, "targetPath")?)),
         "list_workspace_files" => to_json(fs_ops::list_workspace_files(
             s_req(&args, "rootPath")?,
             args.get("limit").and_then(|v| v.as_u64()).map(|n| n as usize),
+        )),
+        "list_workspace_dirs" => to_json(fs_ops::list_workspace_dirs(
+            s_req(&args, "rootPath")?,
+            args.get("limit").and_then(|v| v.as_u64()).map(|n| n as usize),
+        )),
+        "validate_directory_path" => to_json(fs_ops::validate_directory_path(
+            s_req(&args, "dirPath")?,
+            args.get("createIfMissing").and_then(|v| v.as_bool()),
         )),
         "search_in_workspace" => to_json(fs_ops::search_in_workspace(
             s_req(&args, "rootPath")?,
@@ -1052,6 +1067,66 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
         ),
         "web_server_is_supported" => Ok(json!(web_server_is_supported())),
         "web_server_status" => to_json(web_server_status(app.state::<WebServerState>())),
+
+        // Android Linux Container (Ubuntu / Debian)
+        "linux_is_supported" => Ok(json!(linux::linux_is_supported())),
+        "linux_status" => to_json(linux::linux_status(
+            app.clone(),
+            app.state::<linux::LinuxState>(),
+        )),
+        "linux_install" => to_json(
+            linux::linux_install(
+                app.clone(),
+                app.state::<linux::LinuxState>(),
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "distro")?,
+                s_opt(&args, "customUrl"),
+            )
+            .await,
+        ),
+        "linux_remove" => to_json(linux::linux_remove(
+            app.clone(),
+            app.state::<linux::LinuxState>(),
+            s_req(&args, "distro")?,
+        )),
+        "linux_save_config" => {
+            let cfg: linux::LinuxConfig = from_json(
+                args.get("config").cloned().ok_or("Missing 'config'")?,
+            )?;
+            to_json(
+                linux::linux_save_config(
+                    app.clone(),
+                    app.state::<linux::LinuxState>(),
+                    app.state::<proxy::ProxyState>(),
+                    cfg,
+                )
+                .await,
+            )
+        }
+        "linux_exec" => to_json(
+            linux::linux_exec(
+                app.clone(),
+                app.state::<linux::LinuxState>(),
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "command")?,
+                s_opt(&args, "cwd"),
+                s_opt(&args, "distro"),
+                s_opt(&args, "workspacePath"),
+                args.get("background").and_then(|v| v.as_bool()),
+                args.get("timeoutSecs").and_then(|v| v.as_u64()),
+            )
+            .await,
+        ),
+        "linux_stop_exec" => to_json(linux::linux_stop_exec(
+            app.state::<linux::LinuxState>(),
+            s_req(&args, "runId")?,
+        )),
+        "linux_list_fs" => to_json(linux::linux_list_fs(
+            app.clone(),
+            app.state::<linux::LinuxState>(),
+            s_opt(&args, "distro"),
+            s_opt(&args, "subPath"),
+        )),
 
         other => Err(format!("Command '{other}' is not exposed over Velox Web")),
     }

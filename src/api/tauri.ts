@@ -15,6 +15,9 @@ import type {
   GithubIssueItem,
   GithubRepoItem,
   JavaProjectInfo,
+  LinuxConfig,
+  LinuxExecResult,
+  LinuxStatus,
   LspServerInfo,
   McpServerSnapshot,
   ProxySettings,
@@ -73,10 +76,16 @@ export const fsApi = {
     invoke<void>("create_directory", { dirPath }),
   renameEntry: (oldPath: string, newPath: string) =>
     invoke<void>("rename_entry", { oldPath, newPath }),
+  moveEntry: (sourcePath: string, targetDir: string) =>
+    invoke<string>("move_entry", { sourcePath, targetDir }),
   deleteEntry: (targetPath: string) =>
     invoke<void>("delete_entry", { targetPath }),
   listWorkspaceFiles: (rootPath: string, limit?: number) =>
     invoke<QuickFileItem[]>("list_workspace_files", { rootPath, limit }),
+  listWorkspaceDirs: (rootPath: string, limit?: number) =>
+    invoke<QuickFileItem[]>("list_workspace_dirs", { rootPath, limit }),
+  validateDirectoryPath: (dirPath: string, createIfMissing?: boolean) =>
+    invoke<string>("validate_directory_path", { dirPath, createIfMissing }),
   searchInWorkspace: (
     rootPath: string,
     query: string,
@@ -511,4 +520,41 @@ export const webServerApi = {
       password: args.password || null,
     }),
   stop: () => invoke<WebServerStatus>("web_server_stop"),
+};
+
+export const linuxApi = {
+  isSupported: () => invoke<boolean>("linux_is_supported"),
+  status: () => invoke<LinuxStatus>("linux_status"),
+  install: (distro: "ubuntu" | "debian", customUrl?: string) =>
+    invoke<LinuxStatus>("linux_install", {
+      distro,
+      customUrl: customUrl || null,
+    }),
+  remove: (distro: "ubuntu" | "debian") =>
+    invoke<LinuxStatus>("linux_remove", { distro }),
+  saveConfig: (config: LinuxConfig) =>
+    invoke<LinuxStatus>("linux_save_config", { config }),
+  exec: (args: {
+    command: string;
+    cwd?: string;
+    distro?: "ubuntu" | "debian";
+    workspacePath?: string | null;
+    background?: boolean;
+    timeoutSecs?: number;
+  }) =>
+    invoke<LinuxExecResult>("linux_exec", {
+      command: args.command,
+      cwd: args.cwd ?? null,
+      distro: args.distro ?? null,
+      workspacePath: args.workspacePath ?? null,
+      background: args.background ?? false,
+      timeoutSecs: args.timeoutSecs ?? null,
+    }),
+  stopExec: (runId: string) =>
+    invoke<void>("linux_stop_exec", { runId }),
+  listFs: (distro?: "ubuntu" | "debian", subPath?: string) =>
+    invoke<FileEntry[]>("linux_list_fs", {
+      distro: distro ?? null,
+      subPath: subPath ?? "/",
+    }),
 };

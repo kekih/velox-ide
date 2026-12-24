@@ -231,6 +231,7 @@ export interface TerminalTab {
   id: string;
   title: string;
   exited: boolean;
+  shellOverride?: string;
 }
 
 export type ThemeId =
@@ -598,4 +599,61 @@ export interface WebServerStatus {
   localUrl: string;
   lanUrl: string | null;
   activeClients: number;
+}
+
+export type LinuxDistro = "ubuntu" | "debian";
+
+export interface LinuxConfig {
+  distro: LinuxDistro | string;
+  dnsPreset: string;
+  customDns: string;
+  vpnMode: string;
+  vpnMtu: number;
+  vpnAllowLan: boolean;
+  proxyEnabled: boolean;
+  proxyUrl: string;
+  syncIdeProxy: boolean;
+  rootPassword: string;
+  aptMirror: string;
+  mountWorkspace: boolean;
+  mountSdcard: boolean;
+  noSeccomp: boolean;
+  shell: string;
+  hostname: string;
+  startupEnv: string;
+}
+
+export interface LinuxStatus {
+  supported: boolean;
+  activeDistro: string;
+  ubuntuInstalled: boolean;
+  debianInstalled: boolean;
+  ubuntuSizeMb: number;
+  debianSizeMb: number;
+  rootfsPath: string;
+  prootPath: string | null;
+  loaderPath: string | null;
+  prootReady: boolean;
+  config: LinuxConfig;
+}
+
+export interface LinuxInstallProgress {
+  distro: string;
+  stage: string;
+  percent: number;
+  message: string;
+}
+
+export interface LinuxExecOutput {
+  runId: string;
+  stream: string;
+  text: string;
+}
+
+export interface LinuxExecResult {
+  runId: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  background: boolean;
 }

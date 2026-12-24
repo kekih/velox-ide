@@ -51,6 +51,8 @@ interface TerminalPanelProps {
   onChangeMode: (mode: BottomPanelMode) => void;
   onSelectTab: (id: string) => void;
   onAddTab: () => void;
+  linuxSupported?: boolean;
+  onAddLinuxTab?: () => void;
   onCloseTab: (id: string) => void;
   onMarkExited: (id: string) => void;
   onHidePanel: () => void;
@@ -71,6 +73,7 @@ interface SingleTerminalInstanceProps {
   active: boolean;
   visible: boolean;
   workspacePath: string | null;
+  shellOverride?: string;
   settings: VeloxSettings;
   onExited: (id: string) => void;
 }
@@ -80,6 +83,7 @@ function SingleTerminalInstance({
   active,
   visible,
   workspacePath,
+  shellOverride,
   settings,
   onExited,
 }: SingleTerminalInstanceProps) {
@@ -140,7 +144,7 @@ function SingleTerminalInstance({
             workspacePath,
             term.cols,
             term.rows,
-            settings.terminalShell
+            shellOverride ?? settings.terminalShell
           );
         } catch (err) {
           term.writeln(`\x1b[31mFailed to start terminal: ${String(err)}\x1b[0m`);
@@ -236,6 +240,8 @@ export function TerminalPanel({
   onChangeMode,
   onSelectTab,
   onAddTab,
+  linuxSupported,
+  onAddLinuxTab,
   onCloseTab,
   onMarkExited,
   onHidePanel,
@@ -376,6 +382,15 @@ export function TerminalPanel({
               <Trash2 size={13} />
             </button>
           )}
+          {linuxSupported && onAddLinuxTab && (
+            <button
+              className="secondary-btn mini"
+              title="New Debian/Ubuntu Linux Shell"
+              onClick={onAddLinuxTab}
+            >
+              + Linux
+            </button>
+          )}
           <button className="icon-btn" title={s.newTerminal} onClick={onAddTab}>
             <Plus size={14} />
           </button>
@@ -403,6 +418,7 @@ export function TerminalPanel({
             active={mode === "terminal" && t.id === activeTabId}
             visible={visible && mode === "terminal"}
             workspacePath={workspacePath}
+            shellOverride={t.shellOverride}
             settings={settings}
             onExited={onMarkExited}
           />

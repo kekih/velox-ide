@@ -5,6 +5,7 @@ mod fs_ops;
 mod git;
 mod github;
 mod java;
+mod linux;
 mod lsp;
 mod mcp;
 mod proxy;
@@ -19,6 +20,7 @@ use android::AndroidRunState;
 use collab::CollabState;
 use github::GithubState;
 use java::JavaRunState;
+use linux::LinuxState;
 use lsp::LspState;
 use mcp::McpState;
 use proxy::ProxyState;
@@ -41,6 +43,7 @@ pub fn run() {
         .manage(AndroidRunState::new())
         .manage(GithubState::new())
         .manage(WebServerState::new())
+        .manage(LinuxState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -48,8 +51,11 @@ pub fn run() {
             fs_ops::create_file,
             fs_ops::create_directory,
             fs_ops::rename_entry,
+            fs_ops::move_entry,
             fs_ops::delete_entry,
             fs_ops::list_workspace_files,
+            fs_ops::list_workspace_dirs,
+            fs_ops::validate_directory_path,
             fs_ops::search_in_workspace,
             fs_ops::read_image_data_url,
             fs_ops::is_mobile_platform,
@@ -133,6 +139,14 @@ pub fn run() {
             web_server::web_server_status,
             web_server::web_server_start,
             web_server::web_server_stop,
+            linux::linux_is_supported,
+            linux::linux_status,
+            linux::linux_install,
+            linux::linux_remove,
+            linux::linux_save_config,
+            linux::linux_exec,
+            linux::linux_stop_exec,
+            linux::linux_list_fs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Velox IDE");

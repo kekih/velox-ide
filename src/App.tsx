@@ -28,7 +28,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, fsApi, gitApi, javaApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi } from "./api/tauri";
+import { androidApi, collabApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
@@ -156,12 +156,13 @@ import {
 
 let terminalCounter = 1;
 
-function createTerminalTab(): TerminalTab {
+function createTerminalTab(shellOverride?: string): TerminalTab {
   const num = terminalCounter++;
   return {
     id: `term-${Date.now()}-${num}`,
-    title: `Terminal ${num}`,
+    title: shellOverride === "linux" ? `Linux ${num}` : `Terminal ${num}`,
     exited: false,
+    shellOverride,
   };
 }
 
@@ -173,6 +174,8 @@ export function App() {
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(290);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [linuxSupported, setLinuxSupported] = useState(false);
 
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -485,6 +488,11 @@ export function App() {
         })
         .catch(() => {});
     }
+
+    void linuxApi
+      .isSupported()
+      .then((ok) => setLinuxSupported(ok))
+      .catch(() => {});
 
     void fsApi
       .isMobilePlatform()
@@ -2454,6 +2462,14 @@ export function App() {
     setBottomPanelOpen(true);
   }, []);
 
+  const addLinuxTerminalTab = useCallback(() => {
+    const next = createTerminalTab("linux");
+    setTerminalTabs((prev) => [...prev, next]);
+    setActiveTerminalId(next.id);
+    setBottomPanelMode("terminal");
+    setBottomPanelOpen(true);
+  }, []);
+
   const closeTerminalTab = useCallback(
     (id: string) => {
       setTerminalTabs((prev) => {
@@ -2752,6 +2768,7 @@ export function App() {
       ideaMode={settings.ideMode === "idea"}
       pycharmMode={settings.ideMode === "pycharm"}
       androidMode={settings.ideMode === "android"}
+      aiRunning={aiRunning}
       language={settings.language}
       onSelectView={(view) => {
         if (view === "collab") setUnreadCollabChat(0);
@@ -2768,16 +2785,15 @@ export function App() {
     />
   ) : null;
 
-  const sidebarEl = sidebarOpen ? (
+  const sidebarEl = (
     <>
-      {settings.sidebarPosition === "right" && (
-        <div
-          className="resizer-vertical"
-          onMouseDown={startSidebarResize}
-          role="separator"
-        />
-      )}
-      <aside className="sidebar" style={{ width: `${sidebarWidth}px` }}>
+      <aside
+        className="sidebar"
+        style={{
+          width: `${sidebarWidth}px`,
+          display: sidebarOpen || isMobileLayout ? undefined : "none",
+        }}
+      >
         {sidebarView === "explorer" && (
           <FileTree
             workspacePath={workspacePath}
@@ -2787,6 +2803,35 @@ export function App() {
             settings={settings}
             onOpenFile={(p) => void openFileTab(p)}
             onOpenFolder={() => void handleOpenFolder()}
+            onSetWorkspacePath={(dir) => {
+              setWorkspacePath(dir);
+              setTabs((prev) =>
+                prev.filter((t) => t.kind === "settings" || t.kind === "guides")
+              );
+              setActiveTabId(null);
+              setDiagnosticsByFile({});
+              setRefreshToken((t) => t + 1);
+            }}
+            onEntryMoved={(oldPath, newPath) => {
+              setTabs((prev) =>
+                prev.map((t) => {
+                  if (t.kind === "file" && t.path === oldPath) {
+                    return {
+                      ...t,
+                      path: newPath,
+                      title: newPath.split("/").pop() || t.title,
+                    };
+                  }
+                  if (t.kind === "file" && t.path.startsWith(oldPath + "/")) {
+                    return {
+                      ...t,
+                      path: newPath + t.path.slice(oldPath.length),
+                    };
+                  }
+                  return t;
+                })
+              );
+            }}
             onNotify={notify}
             onWorkspaceChanged={handleWorkspaceChanged}
           />
@@ -2909,7 +2954,9 @@ export function App() {
             onOpenNewProject={() => setNewAndroidProjOpen(true)}
           />
         )}
-        {sidebarView === "ai" && (
+        <div
+          className={`ai-keepalive-slot ${sidebarView === "ai" ? "active" : ""}`}
+        >
           <AiPanel
             workspacePath={workspacePath}
             activeTab={activeTab}
@@ -2933,9 +2980,10 @@ export function App() {
             }}
             onWorkspaceChanged={handleWorkspaceChanged}
             onSwitchMode={(m) => toggleIdeMode(m)}
+            onRunningChange={setAiRunning}
             onNotify={notify}
           />
-        )}
+        </div>
         {sidebarView === "mcp" && (
           <McpPanel
             settings={settings}
@@ -2965,7 +3013,7 @@ export function App() {
           />
         )}
       </aside>
-      {settings.sidebarPosition === "left" && (
+      {sidebarOpen && !isMobileLayout && (
         <div
           className="resizer-vertical"
           onMouseDown={startSidebarResize}
@@ -2973,7 +3021,7 @@ export function App() {
         />
       )}
     </>
-  ) : null;
+  );
 
   const hasWallpaper = wallpaperCssValue !== "none";
 
@@ -3414,6 +3462,7 @@ export function App() {
           language={settings.language}
           sidebarOpen={sidebarOpen}
           javaRunning={javaRunning}
+          aiRunning={aiRunning}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenQuickOpen={() => {
             if (workspacePath) {
@@ -3604,13 +3653,23 @@ export function App() {
           }}
         />
       )}
-      <div className="ide-main">
-        {!isMobileLayout && settings.sidebarPosition === "left" && activityBarEl}
-        {!isMobileLayout && settings.sidebarPosition === "left" && sidebarEl}
+      <div
+        className={`ide-main ${
+          !isMobileLayout && settings.sidebarPosition === "right"
+            ? "sidebar-right"
+            : ""
+        }`}
+      >
+        {!isMobileLayout && (
+          <>
+            {activityBarEl}
+            {sidebarEl}
+          </>
+        )}
 
-        {isMobileLayout && sidebarOpen && (
+        {isMobileLayout && (
           <div
-            className="mobile-drawer-overlay"
+            className={`mobile-drawer-overlay ${sidebarOpen ? "open" : "closed"}`}
             onClick={() => setSidebarOpen(false)}
           >
             <div
@@ -4120,6 +4179,7 @@ export function App() {
                     setRefreshToken((t) => t + 1);
                   }}
                   onWorkspaceChanged={handleWorkspaceChanged}
+                  onOpenFile={(p) => void openFileTab(p)}
                   onNotify={notify}
                 />
               ) : activeTab.kind === "guides" ? (
@@ -4329,6 +4389,8 @@ export function App() {
             onChangeMode={setBottomPanelMode}
             onSelectTab={setActiveTerminalId}
             onAddTab={addTerminalTab}
+            linuxSupported={linuxSupported}
+            onAddLinuxTab={addLinuxTerminalTab}
             onCloseTab={closeTerminalTab}
             onMarkExited={(id) =>
               setTerminalTabs((prev) =>
@@ -4339,9 +4401,6 @@ export function App() {
             onOpenProblem={(p, l, c) => void openFileTab(p, l, c)}
           />
         </main>
-
-        {!isMobileLayout && settings.sidebarPosition === "right" && sidebarEl}
-        {!isMobileLayout && settings.sidebarPosition === "right" && activityBarEl}
       </div>
 
       <MobileCodingBar
@@ -4500,6 +4559,7 @@ export function App() {
 
       <MobileProjectsModal
         open={mobileProjectsOpen}
+        workspacePath={workspacePath}
         language={settings.language}
         onClose={() => setMobileProjectsOpen(false)}
         onSelectProject={(path) => {

@@ -35,6 +35,29 @@ struct AiStreamEvent {
     text: Option<String>,
     tool_calls: Option<Value>,
     error: Option<String>,
+    finish_reason: Option<String>,
+}
+
+fn emit_stream_event(
+    app: &AppHandle,
+    request_id: &str,
+    kind: &str,
+    text: Option<String>,
+    tool_calls: Option<Value>,
+    error: Option<String>,
+    finish_reason: Option<String>,
+) {
+    let _ = app.emit(
+        "ai-stream",
+        AiStreamEvent {
+            request_id: request_id.to_string(),
+            kind: kind.to_string(),
+            text,
+            tool_calls,
+            error,
+            finish_reason,
+        },
+    );
 }
 
 #[derive(Deserialize)]
@@ -81,7 +104,7 @@ pub async fn ai_chat_stream(
     proxy_state: State<'_, ProxyState>,
     req: AiChatRequest,
 ) -> Result<(), String> {
-    let client = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(120))?;
+    let client = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(900))?;
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let mut map = state
@@ -104,16 +127,7 @@ pub async fn ai_chat_stream(
     }
 
     if let Err(err) = result {
-        let _ = app.emit(
-            "ai-stream",
-            AiStreamEvent {
-                request_id,
-                kind: "error".to_string(),
-                text: None,
-                tool_calls: None,
-                error: Some(err.clone()),
-            },
-        );
+        emit_stream_event(&app, &request_id, "error", None, None, Some(err.clone()), None);
         return Err(err);
     }
 
@@ -157,7 +171,100 @@ async fn run_openai_compat_stream(
 
     let mut stream = response.bytes_stream();
     let mut line_buf = String::new();
+    let mut raw_body = String::new();
+    let mut saw_sse = false;
+    let mut emitted_any = false;
+    let mut finish_reason: Option<String> = None;
     let mut tool_calls_acc: HashMap<usize, PartialToolCall> = HashMap::new();
+
+    let mut process_openai_line = |line: &str| -> Result<(), String> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with("data:") {
+            return Ok(());
+        }
+        saw_sse = true;
+        let data = trimmed.trim_start_matches("data:").trim();
+        if data == "[DONE]" {
+            return Ok(());
+        }
+
+        let Ok(parsed) = serde_json::from_str::<Value>(data) else {
+            return Ok(());
+        };
+        if let Some(err_obj) = parsed.get("error") {
+            let msg = err_obj
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| err_obj.to_string());
+            return Err(format!("API error: {msg}"));
+        }
+        let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) else {
+            return Ok(());
+        };
+        if let Some(fr) = choice.get("finish_reason").and_then(|f| f.as_str()) {
+            if !fr.is_empty() {
+                finish_reason = Some(fr.to_string());
+            }
+        }
+        let Some(delta) = choice.get("delta") else {
+            return Ok(());
+        };
+
+        if let Some(reasoning) = delta
+            .get("reasoning_content")
+            .or_else(|| delta.get("reasoning"))
+            .and_then(|r| r.as_str())
+        {
+            if !reasoning.is_empty() {
+                emitted_any = true;
+                emit_stream_event(
+                    app,
+                    &req.request_id,
+                    "reasoning",
+                    Some(reasoning.to_string()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+        }
+
+        if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
+            if !content.is_empty() {
+                emitted_any = true;
+                emit_stream_event(
+                    app,
+                    &req.request_id,
+                    "text",
+                    Some(content.to_string()),
+                    None,
+                    None,
+                    None,
+                );
+            }
+        }
+
+        if let Some(tc_list) = delta.get("tool_calls").and_then(|t| t.as_array()) {
+            for tc in tc_list {
+                emitted_any = true;
+                let idx = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+                let entry = tool_calls_acc.entry(idx).or_default();
+                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                    entry.id = id.to_string();
+                }
+                if let Some(func) = tc.get("function") {
+                    if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
+                        entry.name.push_str(name);
+                    }
+                    if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
+                        entry.arguments.push_str(args);
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
 
     while let Some(chunk_res) = stream.next().await {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -165,82 +272,79 @@ async fn run_openai_compat_stream(
         }
         let chunk = chunk_res.map_err(|e| format!("Stream read error: {e}"))?;
         let text = String::from_utf8_lossy(&chunk);
+        if raw_body.len() < 128_000 {
+            raw_body.push_str(&text);
+        }
         line_buf.push_str(&text);
 
         while let Some(pos) = line_buf.find('\n') {
-            let line = line_buf[..pos].trim().to_string();
+            let line = line_buf[..pos].to_string();
             line_buf.drain(..=pos);
+            process_openai_line(&line)?;
+        }
+    }
 
-            if line.is_empty() || !line.starts_with("data:") {
-                continue;
+    if !cancel_flag.load(Ordering::SeqCst) && !line_buf.trim().is_empty() {
+        let rem = line_buf.clone();
+        process_openai_line(&rem)?;
+    }
+
+    // Fallback: some OpenAI-compatible gateways ignore stream:true and return plain JSON
+    if !cancel_flag.load(Ordering::SeqCst) && !saw_sse && !raw_body.trim().is_empty() {
+        if let Ok(parsed) = serde_json::from_str::<Value>(raw_body.trim()) {
+            if let Some(err_obj) = parsed.get("error") {
+                let msg = err_obj
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| err_obj.to_string());
+                return Err(format!("API error: {msg}"));
             }
-            let data = line.trim_start_matches("data:").trim();
-            if data == "[DONE]" {
-                continue;
-            }
-
-            let Ok(parsed) = serde_json::from_str::<Value>(data) else {
-                continue;
-            };
-            let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) else {
-                continue;
-            };
-            let Some(delta) = choice.get("delta") else {
-                continue;
-            };
-
-            if let Some(reasoning) = delta
-                .get("reasoning_content")
-                .or_else(|| delta.get("reasoning"))
-                .and_then(|r| r.as_str())
-            {
-                if !reasoning.is_empty() {
-                    let _ = app.emit(
-                        "ai-stream",
-                        AiStreamEvent {
-                            request_id: req.request_id.clone(),
-                            kind: "reasoning".to_string(),
-                            text: Some(reasoning.to_string()),
-                            tool_calls: None,
-                            error: None,
-                        },
-                    );
+            if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
+                if let Some(fr) = choice.get("finish_reason").and_then(|f| f.as_str()) {
+                    finish_reason = Some(fr.to_string());
                 }
-            }
-
-            if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
-                if !content.is_empty() {
-                    let _ = app.emit(
-                        "ai-stream",
-                        AiStreamEvent {
-                            request_id: req.request_id.clone(),
-                            kind: "text".to_string(),
-                            text: Some(content.to_string()),
-                            tool_calls: None,
-                            error: None,
-                        },
-                    );
-                }
-            }
-
-            if let Some(tc_list) = delta.get("tool_calls").and_then(|t| t.as_array()) {
-                for tc in tc_list {
-                    let idx = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
-                    let entry = tool_calls_acc.entry(idx).or_default();
-                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                        entry.id = id.to_string();
-                    }
-                    if let Some(func) = tc.get("function") {
-                        if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
-                            entry.name.push_str(name);
+                if let Some(msg) = choice.get("message") {
+                    if let Some(r) = msg
+                        .get("reasoning_content")
+                        .or_else(|| msg.get("reasoning"))
+                        .and_then(|v| v.as_str())
+                    {
+                        if !r.is_empty() {
+                            emitted_any = true;
+                            emit_stream_event(app, &req.request_id, "reasoning", Some(r.to_string()), None, None, None);
                         }
-                        if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
-                            entry.arguments.push_str(args);
+                    }
+                    if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
+                        if !c.is_empty() {
+                            emitted_any = true;
+                            emit_stream_event(app, &req.request_id, "text", Some(c.to_string()), None, None, None);
+                        }
+                    }
+                    if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+                        for (idx, tc) in tcs.iter().enumerate() {
+                            emitted_any = true;
+                            let entry = tool_calls_acc.entry(idx).or_default();
+                            if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                                entry.id = id.to_string();
+                            }
+                            if let Some(func) = tc.get("function") {
+                                if let Some(n) = func.get("name").and_then(|v| v.as_str()) {
+                                    entry.name.push_str(n);
+                                }
+                                if let Some(a) = func.get("arguments").and_then(|v| v.as_str()) {
+                                    entry.arguments.push_str(a);
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if !cancel_flag.load(Ordering::SeqCst) && !emitted_any && tool_calls_acc.is_empty() {
+        return Err("AI stream ended cleanly with empty response (provider dropped connection or filtered output)".to_string());
     }
 
     let mut ordered_indices: Vec<usize> = tool_calls_acc.keys().copied().collect();
@@ -254,25 +358,24 @@ async fn run_openai_compat_stream(
                 "type": "function",
                 "function": {
                     "name": tc.name,
-                    "arguments": tc.arguments
+                    "arguments": if tc.arguments.is_empty() { "{}".to_string() } else { tc.arguments }
                 }
             })
         })
         .collect();
 
-    let _ = app.emit(
-        "ai-stream",
-        AiStreamEvent {
-            request_id: req.request_id,
-            kind: "done".to_string(),
-            text: None,
-            tool_calls: if final_tool_calls.is_empty() {
-                None
-            } else {
-                Some(Value::Array(final_tool_calls))
-            },
-            error: None,
+    emit_stream_event(
+        app,
+        &req.request_id,
+        "done",
+        None,
+        if final_tool_calls.is_empty() {
+            None
+        } else {
+            Some(Value::Array(final_tool_calls))
         },
+        None,
+        finish_reason,
     );
 
     Ok(())
@@ -368,7 +471,7 @@ async fn run_anthropic_stream(
 
     let mut body = json!({
         "model": req.model,
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "messages": anthropic_messages,
         "stream": true,
     });
@@ -396,7 +499,81 @@ async fn run_anthropic_stream(
 
     let mut stream = response.bytes_stream();
     let mut line_buf = String::new();
+    let mut finish_reason: Option<String> = None;
+    let mut emitted_any = false;
     let mut tool_calls_acc: HashMap<usize, PartialToolCall> = HashMap::new();
+
+    let mut process_anthropic_line = |line: &str| -> Result<(), String> {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("data:") {
+            return Ok(());
+        }
+        let data = trimmed.trim_start_matches("data:").trim();
+        let Ok(parsed) = serde_json::from_str::<Value>(data) else {
+            return Ok(());
+        };
+        let ev_type = parsed.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if ev_type == "error" {
+            let msg = parsed
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("Anthropic stream error");
+            return Err(msg.to_string());
+        } else if ev_type == "message_delta" {
+            if let Some(sr) = parsed
+                .get("delta")
+                .and_then(|d| d.get("stop_reason"))
+                .and_then(|s| s.as_str())
+            {
+                finish_reason = Some(sr.to_string());
+            }
+        } else if ev_type == "content_block_start" {
+            let idx = parsed.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+            if let Some(block) = parsed.get("content_block") {
+                if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                    emitted_any = true;
+                    let entry = tool_calls_acc.entry(idx).or_default();
+                    entry.id = block
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    entry.name = block
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+            }
+        } else if ev_type == "content_block_delta" {
+            let idx = parsed.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+            if let Some(delta) = parsed.get("delta") {
+                let dtype = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                if dtype == "thinking_delta" {
+                    if let Some(txt) = delta.get("thinking").and_then(|t| t.as_str()) {
+                        if !txt.is_empty() {
+                            emitted_any = true;
+                            emit_stream_event(app, &req.request_id, "reasoning", Some(txt.to_string()), None, None, None);
+                        }
+                    }
+                } else if dtype == "text_delta" {
+                    if let Some(txt) = delta.get("text").and_then(|t| t.as_str()) {
+                        if !txt.is_empty() {
+                            emitted_any = true;
+                            emit_stream_event(app, &req.request_id, "text", Some(txt.to_string()), None, None, None);
+                        }
+                    }
+                } else if dtype == "input_json_delta" {
+                    if let Some(partial) = delta.get("partial_json").and_then(|t| t.as_str()) {
+                        let entry = tool_calls_acc.entry(idx).or_default();
+                        entry.arguments.push_str(partial);
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
 
     while let Some(chunk_res) = stream.next().await {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -406,74 +583,19 @@ async fn run_anthropic_stream(
         line_buf.push_str(&String::from_utf8_lossy(&chunk));
 
         while let Some(pos) = line_buf.find('\n') {
-            let line = line_buf[..pos].trim().to_string();
+            let line = line_buf[..pos].to_string();
             line_buf.drain(..=pos);
-            if !line.starts_with("data:") {
-                continue;
-            }
-            let data = line.trim_start_matches("data:").trim();
-            let Ok(parsed) = serde_json::from_str::<Value>(data) else {
-                continue;
-            };
-            let ev_type = parsed.get("type").and_then(|t| t.as_str()).unwrap_or("");
-            if ev_type == "content_block_start" {
-                let idx = parsed.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
-                if let Some(block) = parsed.get("content_block") {
-                    if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                        let entry = tool_calls_acc.entry(idx).or_default();
-                        entry.id = block
-                            .get("id")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        entry.name = block
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                    }
-                }
-            } else if ev_type == "content_block_delta" {
-                let idx = parsed.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
-                if let Some(delta) = parsed.get("delta") {
-                    let dtype = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                    if dtype == "thinking_delta" {
-                        if let Some(txt) = delta.get("thinking").and_then(|t| t.as_str()) {
-                            if !txt.is_empty() {
-                                let _ = app.emit(
-                                    "ai-stream",
-                                    AiStreamEvent {
-                                        request_id: req.request_id.clone(),
-                                        kind: "reasoning".to_string(),
-                                        text: Some(txt.to_string()),
-                                        tool_calls: None,
-                                        error: None,
-                                    },
-                                );
-                            }
-                        }
-                    } else if dtype == "text_delta" {
-                        if let Some(txt) = delta.get("text").and_then(|t| t.as_str()) {
-                            let _ = app.emit(
-                                "ai-stream",
-                                AiStreamEvent {
-                                    request_id: req.request_id.clone(),
-                                    kind: "text".to_string(),
-                                    text: Some(txt.to_string()),
-                                    tool_calls: None,
-                                    error: None,
-                                },
-                            );
-                        }
-                    } else if dtype == "input_json_delta" {
-                        if let Some(partial) = delta.get("partial_json").and_then(|t| t.as_str()) {
-                            let entry = tool_calls_acc.entry(idx).or_default();
-                            entry.arguments.push_str(partial);
-                        }
-                    }
-                }
-            }
+            process_anthropic_line(&line)?;
         }
+    }
+
+    if !cancel_flag.load(Ordering::SeqCst) && !line_buf.trim().is_empty() {
+        let rem = line_buf.clone();
+        process_anthropic_line(&rem)?;
+    }
+
+    if !cancel_flag.load(Ordering::SeqCst) && !emitted_any && tool_calls_acc.is_empty() {
+        return Err("Anthropic stream ended with empty response".to_string());
     }
 
     let mut ordered_indices: Vec<usize> = tool_calls_acc.keys().copied().collect();
@@ -493,19 +615,18 @@ async fn run_anthropic_stream(
         })
         .collect();
 
-    let _ = app.emit(
-        "ai-stream",
-        AiStreamEvent {
-            request_id: req.request_id,
-            kind: "done".to_string(),
-            text: None,
-            tool_calls: if final_tool_calls.is_empty() {
-                None
-            } else {
-                Some(Value::Array(final_tool_calls))
-            },
-            error: None,
+    emit_stream_event(
+        app,
+        &req.request_id,
+        "done",
+        None,
+        if final_tool_calls.is_empty() {
+            None
+        } else {
+            Some(Value::Array(final_tool_calls))
         },
+        None,
+        finish_reason,
     );
 
     Ok(())

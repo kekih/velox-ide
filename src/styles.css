@@ -173,6 +173,43 @@ button:disabled {
   justify-content: center;
 }
 
+.activity-running-dot {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+  animation: veloxPulse 1.3s ease-in-out infinite;
+}
+
+.ai-keepalive-slot {
+  display: none;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+.ai-keepalive-slot.active {
+  display: flex;
+}
+
+.ide-main.sidebar-right .workspace-column {
+  order: 1;
+}
+.ide-main.sidebar-right .resizer-vertical {
+  order: 2;
+}
+.ide-main.sidebar-right .sidebar {
+  order: 3;
+}
+.ide-main.sidebar-right .activity-bar {
+  order: 4;
+}
+
 /* Sidebar */
 .sidebar {
   flex-shrink: 0;
@@ -3307,6 +3344,30 @@ button:disabled {
   background: rgba(0, 0, 0, 0.55);
   z-index: 60;
   display: flex;
+}
+
+.mobile-drawer-overlay.closed {
+  display: none;
+}
+
+.mobile-icon-btn {
+  position: relative;
+}
+
+.mobile-icon-btn.ai-bg-active {
+  color: var(--accent);
+}
+
+.mobile-ai-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #22c55e;
+  box-shadow: 0 0 6px #22c55e;
+  animation: veloxPulse 1.3s ease-in-out infinite;
 }
 
 .mobile-drawer {

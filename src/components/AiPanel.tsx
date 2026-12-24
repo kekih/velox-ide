@@ -20,7 +20,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { aiApi, fsApi, gitApi, githubApi, mcpApi } from "../api/tauri";
+import { aiApi, fsApi, gitApi, githubApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
   EditorTab,
   GithubAuthStatus,
@@ -44,6 +44,7 @@ interface AiPanelProps {
   onOpenFolderPath?: (path: string) => void;
   onWorkspaceChanged?: () => void;
   onSwitchMode?: (mode: IdeMode) => void;
+  onRunningChange?: (running: boolean) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -220,6 +221,22 @@ const BUILTIN_TOOLS = [
           replacement: { type: "string" },
         },
         required: ["path", "target", "replacement"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "move_file",
+      description:
+        "Move a file or directory into another target folder (preserving filename).",
+      parameters: {
+        type: "object",
+        properties: {
+          sourcePath: { type: "string", description: "Path of file or directory to move." },
+          targetDir: { type: "string", description: "Destination folder path." },
+        },
+        required: ["sourcePath", "targetDir"],
       },
     },
   },
@@ -471,6 +488,61 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "linux_status",
+      description:
+        "Check Android Linux container status (whether running on Android, whether Ubuntu/Debian rootfs is installed, PRoot readiness, DNS/VPN/proxy config).",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "linux_exec",
+      description:
+        "Execute a shell command inside the installed Android Debian/Ubuntu Linux container (e.g. apt install, python3, npm, cargo, gcc, hosting web servers). Current workspace is mounted at /workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to execute inside Debian/Ubuntu container." },
+          cwd: { type: "string", description: "Working directory inside container (default /workspace)." },
+          distro: { type: "string", enum: ["ubuntu", "debian"] },
+          background: { type: "boolean", description: "Run as background hosting server process." },
+        },
+        required: ["command"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "linux_stop_server",
+      description: "Stop a background server/process started via linux_exec.",
+      parameters: {
+        type: "object",
+        properties: {
+          runId: { type: "string" },
+        },
+        required: ["runId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "linux_list_files",
+      description: "List files inside the Android Linux container rootfs (e.g. '/', '/etc', '/root', '/home').",
+      parameters: {
+        type: "object",
+        properties: {
+          subPath: { type: "string", description: "Path inside container, default '/'." },
+          distro: { type: "string", enum: ["ubuntu", "debian"] },
+        },
+      },
+    },
+  },
 ];
 
 function resolveWorkspacePath(workspacePath: string | null, rawPath: string): string {
@@ -493,6 +565,7 @@ export function AiPanel({
   onOpenFolderPath,
   onWorkspaceChanged,
   onSwitchMode,
+  onRunningChange,
   onNotify,
 }: AiPanelProps) {
   const initialStore = useRef(loadStoredSessions());
@@ -509,13 +582,13 @@ export function AiPanel({
   const mode = activeSession?.mode ?? "agent";
   const messages = activeSession?.messages ?? [];
 
-  const setMessages = (
+  const setMessagesForChat = (
+    targetChatId: string,
     updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])
   ) => {
     setSessions((prevSessions) => {
-      const targetId = activeChatIdRef.current;
       return prevSessions.map((sess) => {
-        if (sess.id !== targetId) return sess;
+        if (sess.id !== targetChatId) return sess;
         const nextMsgs =
           typeof updater === "function" ? updater(sess.messages) : updater;
         const firstUser = nextMsgs.find((m) => m.role === "user");
@@ -547,6 +620,7 @@ export function AiPanel({
     Array<{ label: string; content: string }>
   >([]);
   const [running, setRunning] = useState(false);
+  const [canContinue, setCanContinue] = useState(false);
   const [statusIndex, setStatusIndex] = useState(() =>
     Math.floor(Math.random() * FUN_STATUS_PHRASES_RU.length)
   );
@@ -558,7 +632,12 @@ export function AiPanel({
   activeChatIdRef.current = activeChatId;
   const activeRequestIdRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
+  const continueHistoryRef = useRef<{ chatId: string; history: unknown[] } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    onRunningChange?.(running);
+  }, [running, onRunningChange]);
 
   useEffect(() => {
     if (!running) return;
@@ -700,6 +779,13 @@ export function AiPanel({
         await fsApi.writeFile(target, current.replace(search, repl));
         onFileModified(target);
         return `Edited file: ${target}`;
+      }
+      if (name === "move_file") {
+        const src = resolveWorkspacePath(workspacePath, String(args.sourcePath ?? ""));
+        const dstDir = resolveWorkspacePath(workspacePath, String(args.targetDir ?? ""));
+        const moved = await fsApi.moveEntry(src, dstDir);
+        onWorkspaceChanged?.();
+        return `Moved to: ${moved}`;
       }
       if (name === "list_directory") {
         const target = resolveWorkspacePath(
@@ -891,6 +977,44 @@ export function AiPanel({
         });
       }
 
+      if (name === "linux_status") {
+        const st = await linuxApi.status();
+        return JSON.stringify(st, null, 2);
+      }
+      if (name === "linux_exec") {
+        const cmd = String(args.command ?? "");
+        if (!settings.aiAutoApproveSafeTools) {
+          const ok = await askCommandApproval(`[Linux Container] ${cmd}`);
+          if (!ok) return "User denied running Linux container command.";
+        }
+        const res = await linuxApi.exec({
+          command: cmd,
+          cwd: args.cwd ? String(args.cwd) : undefined,
+          distro:
+            args.distro === "debian" || args.distro === "ubuntu"
+              ? args.distro
+              : undefined,
+          workspacePath,
+          background: Boolean(args.background ?? false),
+        });
+        return JSON.stringify(res, null, 2).slice(0, 18000);
+      }
+      if (name === "linux_stop_server") {
+        await linuxApi.stopExec(String(args.runId ?? ""));
+        return "Stopped Linux background process.";
+      }
+      if (name === "linux_list_files") {
+        const entries = await linuxApi.listFs(
+          args.distro === "debian" || args.distro === "ubuntu"
+            ? args.distro
+            : undefined,
+          args.subPath ? String(args.subPath) : "/"
+        );
+        return entries
+          .map((e) => `${e.isDir ? "[DIR]" : "[FILE]"} ${e.name}`)
+          .join("\n");
+      }
+
       // Route MCP tools: mcp__<serverId>__<toolName>
       if (name.startsWith("mcp__")) {
         const rest = name.slice("mcp__".length);
@@ -910,11 +1034,13 @@ export function AiPanel({
   };
 
   const runSingleModelTurn = async (
+    targetChatId: string,
     apiMessages: unknown[],
     tools: unknown[],
     assistantUiId: string
   ): Promise<{
     text: string;
+    finishReason?: string;
     toolCalls: Array<{
       id: string;
       type: string;
@@ -926,6 +1052,7 @@ export function AiPanel({
 
     let accText = "";
     let accReasoning = "";
+    let finishReason: string | undefined;
     let finalToolCalls: Array<{
       id: string;
       type: string;
@@ -934,6 +1061,7 @@ export function AiPanel({
 
     return await new Promise((resolve, reject) => {
       let unlisten: (() => void) | undefined;
+      let settled = false;
 
       const cleanup = () => {
         unlisten?.();
@@ -944,6 +1072,7 @@ export function AiPanel({
         requestId: string;
         kind: string;
         text?: string;
+        finishReason?: string;
         toolCalls?: Array<{
           id: string;
           type: string;
@@ -951,27 +1080,30 @@ export function AiPanel({
         }>;
         error?: string;
       }>("ai-stream", (event) => {
-        if (event.payload.requestId !== requestId) return;
-        const { kind, text, toolCalls, error } = event.payload;
+        if (event.payload.requestId !== requestId || settled) return;
+        const { kind, text, toolCalls, error, finishReason: fr } = event.payload;
         if (kind === "reasoning" && text) {
           accReasoning += text;
-          setMessages((prev) =>
+          setMessagesForChat(targetChatId, (prev) =>
             prev.map((m) =>
               m.id === assistantUiId ? { ...m, reasoning: accReasoning } : m
             )
           );
         } else if (kind === "text" && text) {
           accText += text;
-          setMessages((prev) =>
+          setMessagesForChat(targetChatId, (prev) =>
             prev.map((m) =>
               m.id === assistantUiId ? { ...m, content: accText } : m
             )
           );
         } else if (kind === "done") {
+          settled = true;
           finalToolCalls = toolCalls ?? [];
+          finishReason = fr;
           cleanup();
-          resolve({ text: accText, toolCalls: finalToolCalls });
+          resolve({ text: accText, toolCalls: finalToolCalls, finishReason });
         } else if (kind === "error") {
+          settled = true;
           cleanup();
           reject(new Error(error ?? "AI request failed"));
         }
@@ -988,11 +1120,195 @@ export function AiPanel({
             tools,
           })
           .catch((err) => {
+            if (settled) return;
+            settled = true;
             cleanup();
             reject(err);
           });
       });
     });
+  };
+
+  const buildActiveTools = () => {
+    const mcpTools = connectedMcpServers.flatMap((srv) =>
+      srv.tools.map((t) => ({
+        type: "function",
+        function: {
+          name: `mcp__${srv.id}__${t.name}`,
+          description: `[MCP:${srv.id}] ${t.description ?? t.name}`,
+          parameters: t.inputSchema ?? { type: "object", properties: {} },
+        },
+      }))
+    );
+    return mode === "agent" ? [...BUILTIN_TOOLS, ...mcpTools] : [];
+  };
+
+  const runAgentTurns = async (
+    targetChatId: string,
+    apiHistory: unknown[],
+    activeTools: unknown[]
+  ) => {
+    const MAX_TURNS = 40;
+    try {
+      let hitLimit = false;
+      for (let turn = 0; turn < MAX_TURNS; turn++) {
+        if (cancelledRef.current) break;
+
+        // Bound very old tool outputs so context window does not blow up mid-task
+        const trimmedHistory = apiHistory.map((item, idx) => {
+          if (idx < apiHistory.length - 8) {
+            const msg = item as { role?: string; content?: unknown };
+            if (
+              msg?.role === "tool" &&
+              typeof msg.content === "string" &&
+              msg.content.length > 6000
+            ) {
+              return {
+                ...msg,
+                content: `${msg.content.slice(0, 6000)}\n...[truncated old tool output]`,
+              };
+            }
+          }
+          return item;
+        });
+
+        const assistantUiId = `a-${Date.now()}-${turn}`;
+        setMessagesForChat(targetChatId, (prev) => [
+          ...prev,
+          { id: assistantUiId, role: "assistant", content: "" },
+        ]);
+
+        let result: Awaited<ReturnType<typeof runSingleModelTurn>> | null = null;
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (cancelledRef.current) break;
+          try {
+            result = await runSingleModelTurn(
+              targetChatId,
+              trimmedHistory,
+              activeTools,
+              assistantUiId
+            );
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (cancelledRef.current || attempt === 1) break;
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+
+        if (lastErr) throw lastErr;
+        if (!result || cancelledRef.current) break;
+
+        if (result.toolCalls.length === 0 || mode !== "agent") {
+          // If output got cut off by max tokens, automatically ask the model to continue
+          if (
+            (result.finishReason === "length" ||
+              result.finishReason === "max_tokens") &&
+            result.text.trim().length > 0 &&
+            turn < MAX_TURNS - 1
+          ) {
+            apiHistory.push({ role: "assistant", content: result.text });
+            apiHistory.push({
+              role: "user",
+              content: "Continue from where you stopped without repeating.",
+            });
+            continue;
+          }
+          break;
+        }
+
+        apiHistory.push({
+          role: "assistant",
+          content: result.text || null,
+          tool_calls: result.toolCalls,
+        });
+
+        for (const tc of result.toolCalls) {
+          if (cancelledRef.current) break;
+          const toolUiId = `t-${Date.now()}-${tc.id}`;
+          setMessagesForChat(targetChatId, (prev) => [
+            ...prev,
+            {
+              id: toolUiId,
+              role: "tool",
+              toolName: tc.function.name,
+              content: `Running ${tc.function.name}...`,
+            },
+          ]);
+
+          const toolOutput = await executeTool(
+            tc.function.name,
+            tc.function.arguments
+          );
+
+          setMessagesForChat(targetChatId, (prev) =>
+            prev.map((m) =>
+              m.id === toolUiId
+                ? {
+                    ...m,
+                    content: toolOutput.slice(0, 600),
+                  }
+                : m
+            )
+          );
+
+          apiHistory.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: toolOutput,
+          });
+        }
+
+        if (turn === MAX_TURNS - 1) {
+          hitLimit = true;
+        }
+      }
+
+      if (hitLimit && !cancelledRef.current) {
+        continueHistoryRef.current = { chatId: targetChatId, history: apiHistory };
+        setCanContinue(true);
+        setMessagesForChat(targetChatId, (prev) => [
+          ...prev,
+          {
+            id: `limit-${Date.now()}`,
+            role: "assistant",
+            content:
+              settings.language === "ru"
+                ? "Достигнут лимит 40 шагов за один запуск. Нажмите «Продолжить задачу», чтобы агент продолжил с того же места."
+                : "Reached the 40-step turn cap for one run. Click Continue Task to resume right where it left off.",
+          },
+        ]);
+      } else {
+        continueHistoryRef.current = null;
+        setCanContinue(false);
+      }
+    } catch (err) {
+      setMessagesForChat(targetChatId, (prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          content: `Error: ${String(err)}`,
+        },
+      ]);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleContinueTask = async () => {
+    const saved = continueHistoryRef.current;
+    if (!saved || running) return;
+    setCanContinue(false);
+    setRunning(true);
+    cancelledRef.current = false;
+    saved.history.push({
+      role: "user",
+      content: "Continue completing the task from where you left off.",
+    });
+    await runAgentTurns(saved.chatId, saved.history, buildActiveTools());
   };
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -1006,6 +1322,10 @@ export function AiPanel({
       return;
     }
 
+    const targetChatId = activeChatIdRef.current;
+    setCanContinue(false);
+    continueHistoryRef.current = null;
+
     const fullUserText =
       attachments.length > 0
         ? `${promptText}\n\n---\nAttached Context:\n${attachments
@@ -1018,25 +1338,13 @@ export function AiPanel({
       role: "user",
       content: promptText,
     };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessagesForChat(targetChatId, (prev) => [...prev, userMsg]);
     setInput("");
     setAttachments([]);
     setRunning(true);
     cancelledRef.current = false;
 
-    const mcpTools = connectedMcpServers.flatMap((srv) =>
-      srv.tools.map((t) => ({
-        type: "function",
-        function: {
-          name: `mcp__${srv.id}__${t.name}`,
-          description: `[MCP:${srv.id}] ${t.description ?? t.name}`,
-          parameters: t.inputSchema ?? { type: "object", properties: {} },
-        },
-      }))
-    );
-
-    const activeTools =
-      mode === "agent" ? [...BUILTIN_TOOLS, ...mcpTools] : [];
+    const activeTools = buildActiveTools();
 
     let ghAuth: GithubAuthStatus | null = null;
     try {
@@ -1056,7 +1364,7 @@ export function AiPanel({
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine} Use tools to inspect files, edit code, search the project, switch IDE modes, manage GitHub repositories, or invoke connected MCP tools. Keep responses concise and accurate.`
+          }. ${ghLine} Use tools to inspect files, move or edit code, search the project, switch IDE modes, manage GitHub repositories, use the Linux container on Android (when available), or invoke connected MCP tools. Keep responses concise and accurate.`
         : `You are Velox AI Assistant inside Velox IDE. Current IDE Mode: ${
             settings.ideMode
           }. Workspace root: ${
@@ -1067,85 +1375,12 @@ export function AiPanel({
       { role: "system", content: systemPrompt },
       ...messages
         .filter((m) => m.role === "user" || m.role === "assistant")
-        .slice(-10)
+        .slice(-14)
         .map((m) => ({ role: m.role, content: m.content })),
       { role: "user", content: fullUserText },
     ];
 
-    try {
-      for (let turn = 0; turn < 10; turn++) {
-        if (cancelledRef.current) break;
-
-        const assistantUiId = `a-${Date.now()}-${turn}`;
-        setMessages((prev) => [
-          ...prev,
-          { id: assistantUiId, role: "assistant", content: "" },
-        ]);
-
-        const result = await runSingleModelTurn(
-          apiHistory,
-          activeTools,
-          assistantUiId
-        );
-
-        if (result.toolCalls.length === 0 || mode !== "agent") {
-          break;
-        }
-
-        apiHistory.push({
-          role: "assistant",
-          content: result.text || null,
-          tool_calls: result.toolCalls,
-        });
-
-        for (const tc of result.toolCalls) {
-          if (cancelledRef.current) break;
-          const toolUiId = `t-${Date.now()}-${tc.id}`;
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: toolUiId,
-              role: "tool",
-              toolName: tc.function.name,
-              content: `Running ${tc.function.name}...`,
-            },
-          ]);
-
-          const toolOutput = await executeTool(
-            tc.function.name,
-            tc.function.arguments
-          );
-
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === toolUiId
-                ? {
-                    ...m,
-                    content: toolOutput.slice(0, 600),
-                  }
-                : m
-            )
-          );
-
-          apiHistory.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: toolOutput,
-          });
-        }
-      }
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: "assistant",
-          content: `Error: ${String(err)}`,
-        },
-      ]);
-    } finally {
-      setRunning(false);
-    }
+    await runAgentTurns(targetChatId, apiHistory, activeTools);
   };
 
   const stopGeneration = () => {
@@ -1463,6 +1698,23 @@ export function AiPanel({
               </div>
             );
           })
+        )}
+
+        {canContinue && !running && (
+          <div style={{ padding: "6px 0", display: "flex", justifyContent: "center" }}>
+            <button
+              type="button"
+              className="primary-btn mini"
+              onClick={() => void handleContinueTask()}
+            >
+              <Sparkles size={12} />
+              <span>
+                {settings.language === "ru"
+                  ? "Продолжить задачу"
+                  : "Continue Task"}
+              </span>
+            </button>
+          </div>
         )}
 
         {approval && (

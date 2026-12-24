@@ -29,6 +29,7 @@ interface MobileHeaderProps {
   language: UiLanguage;
   sidebarOpen: boolean;
   javaRunning: boolean;
+  aiRunning?: boolean;
   onToggleSidebar: () => void;
   onOpenQuickOpen: () => void;
   onSave: () => void;
@@ -47,6 +48,7 @@ export function MobileHeader({
   language,
   sidebarOpen,
   javaRunning,
+  aiRunning,
   onToggleSidebar,
   onOpenQuickOpen,
   onSave,
@@ -119,11 +121,12 @@ export function MobileHeader({
         </button>
 
         <button
-          className="mobile-icon-btn"
+          className={`mobile-icon-btn ${aiRunning ? "ai-bg-active" : ""}`}
           onClick={onOpenAi}
           title={s.aiTitle}
         >
           <Sparkles size={17} />
+          {aiRunning && <span className="mobile-ai-dot" />}
         </button>
 
         <button
@@ -276,6 +279,7 @@ export function MobileCodingBar({
 
 interface MobileProjectsModalProps {
   open: boolean;
+  workspacePath?: string | null;
   language: UiLanguage;
   onClose: () => void;
   onSelectProject: (path: string) => void;
@@ -285,39 +289,87 @@ interface MobileProjectsModalProps {
 
 export function MobileProjectsModal({
   open,
+  workspacePath,
   language,
   onClose,
   onSelectProject,
   onOpenNewJavaProject,
   onPickSystemFolder,
 }: MobileProjectsModalProps) {
-  const [projects, setProjects] = useState<FileEntry[]>([]);
+  const [projectsRoot, setProjectsRoot] = useState<string>("");
+  const [browsePath, setBrowsePath] = useState<string>("");
+  const [pathInput, setPathInput] = useState<string>("");
+  const [dirs, setDirs] = useState<FileEntry[]>([]);
   const [newName, setNewName] = useState("");
+  const [browseErr, setBrowseErr] = useState<string | null>(null);
   const isRu = language === "ru";
 
-  const refresh = () => {
-    void fsApi
-      .listMobileProjects()
-      .then((list) => setProjects(list.filter((p) => p.isDir)))
-      .catch(() => setProjects([]));
+  const loadDir = async (dir: string) => {
+    setBrowseErr(null);
+    setBrowsePath(dir);
+    setPathInput(dir);
+    try {
+      const items = await fsApi.listDirectory(dir);
+      setDirs(items.filter((i) => i.isDir));
+    } catch (err) {
+      setBrowseErr(String(err));
+      setDirs([]);
+    }
   };
 
   useEffect(() => {
-    if (open) refresh();
-  }, [open]);
+    if (!open) return;
+    setBrowseErr(null);
+    void fsApi
+      .getMobileProjectsRoot()
+      .then((root) => {
+        const cleanRoot = root.replace(/\/VeloxStarter$/, "");
+        setProjectsRoot(cleanRoot);
+        const start = workspacePath || root;
+        void loadDir(start);
+      })
+      .catch(() => {
+        if (workspacePath) void loadDir(workspacePath);
+      });
+  }, [open, workspacePath]);
 
   if (!open) return null;
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
     try {
-      const p = await fsApi.createMobileProject(newName.trim());
+      const target = browsePath
+        ? `${browsePath.replace(/\/$/, "")}/${newName.trim()}`
+        : await fsApi.createMobileProject(newName.trim());
+      if (browsePath) {
+        await fsApi.createDirectory(target);
+      }
       setNewName("");
-      onSelectProject(p);
+      onSelectProject(target);
       onClose();
-    } catch {
-      // Ignore
+    } catch (err) {
+      setBrowseErr(String(err));
     }
+  };
+
+  const handleOpenCustomPath = async () => {
+    const clean = pathInput.trim();
+    if (!clean) return;
+    try {
+      const valid = await fsApi.validateDirectoryPath(clean, false);
+      onSelectProject(valid);
+      onClose();
+    } catch (err) {
+      setBrowseErr(String(err));
+    }
+  };
+
+  const goParent = () => {
+    if (!browsePath) return;
+    const clean = browsePath.replace(/\/+$/, "");
+    const idx = clean.lastIndexOf("/");
+    const parent = idx > 0 ? clean.slice(0, idx) : "/";
+    void loadDir(parent);
   };
 
   return (
@@ -326,7 +378,9 @@ export function MobileProjectsModal({
         <div className="idea-modal-header">
           <div className="idea-modal-title">
             <FolderOpen size={16} color="var(--accent)" />
-            <span>{isRu ? "Проекты (Android 15)" : "Projects (Android 15)"}</span>
+            <span>
+              {isRu ? "Рабочая папка и проекты" : "Workspace Folder & Projects"}
+            </span>
           </div>
           <button className="icon-btn" onClick={onClose}>
             <X size={15} />
@@ -334,11 +388,61 @@ export function MobileProjectsModal({
         </div>
 
         <div className="idea-modal-body">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
+            <button className="secondary-btn mini" onClick={goParent}>
+              .. ({isRu ? "Наверх" : "Up"})
+            </button>
+            {projectsRoot && (
+              <button
+                className="secondary-btn mini"
+                onClick={() => void loadDir(projectsRoot)}
+              >
+                {isRu ? "Проекты" : "Projects"}
+              </button>
+            )}
+            <button
+              className="secondary-btn mini"
+              onClick={() => void loadDir("/sdcard")}
+            >
+              /sdcard
+            </button>
+            {workspacePath && (
+              <button
+                className="secondary-btn mini"
+                onClick={() => void loadDir(workspacePath)}
+              >
+                {isRu ? "Текущая" : "Current"}
+              </button>
+            )}
+          </div>
+
+          <div className="idea-inline-input" style={{ marginBottom: "8px" }}>
+            <input
+              type="text"
+              className="setting-text-input"
+              placeholder={isRu ? "Путь к рабочей папке..." : "Workspace folder path..."}
+              value={pathInput}
+              onChange={(e) => setPathInput(e.target.value)}
+            />
+            <button
+              className="secondary-btn"
+              onClick={() => void loadDir(pathInput.trim())}
+            >
+              {isRu ? "Перейти" : "Browse"}
+            </button>
+            <button
+              className="primary-btn"
+              onClick={() => void handleOpenCustomPath()}
+            >
+              {isRu ? "Выбрать" : "Set"}
+            </button>
+          </div>
+
           <div className="idea-inline-input">
             <input
               type="text"
               className="setting-text-input"
-              placeholder={isRu ? "Имя нового проекта..." : "New project name..."}
+              placeholder={isRu ? "Создать новую папку здесь..." : "New folder name here..."}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
@@ -352,30 +456,67 @@ export function MobileProjectsModal({
             </button>
           </div>
 
-          <div className="idea-item-list">
-            {projects.map((p) => (
-              <button
+          {browseErr && (
+            <div style={{ color: "#f87171", fontSize: "12px", marginTop: "6px" }}>
+              {browseErr}
+            </div>
+          )}
+
+          <div className="idea-item-list" style={{ maxHeight: "230px" }}>
+            {dirs.map((p) => (
+              <div
                 key={p.path}
                 className="quick-open-item"
-                onClick={() => {
-                  onSelectProject(p.path);
-                  onClose();
-                }}
+                style={{ justifyContent: "space-between" }}
               >
-                <FolderOpen size={15} color="var(--accent)" />
-                <span className="quick-open-name">{p.name}</span>
-                <span className="quick-open-path">{p.path}</span>
-              </button>
+                <button
+                  type="button"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "left",
+                    color: "inherit",
+                  }}
+                  onClick={() => void loadDir(p.path)}
+                >
+                  <FolderOpen size={15} color="var(--accent)" />
+                  <span className="quick-open-name">{p.name}</span>
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn mini"
+                  onClick={() => {
+                    onSelectProject(p.path);
+                    onClose();
+                  }}
+                >
+                  {isRu ? "Открыть" : "Select"}
+                </button>
+              </div>
             ))}
           </div>
         </div>
 
         <div className="idea-modal-footer">
+          <button
+            className="primary-btn"
+            disabled={!browsePath}
+            onClick={() => {
+              if (!browsePath) return;
+              onSelectProject(browsePath);
+              onClose();
+            }}
+          >
+            {isRu ? "Сделать рабочей текущую папку" : "Use Current Folder"}
+          </button>
           <button className="secondary-btn" onClick={onOpenNewJavaProject}>
-            {isRu ? "Мастер Java (Maven/Gradle)" : "Java Wizard"}
+            {isRu ? "Мастер Java" : "Java Wizard"}
           </button>
           <button className="secondary-btn" onClick={onPickSystemFolder}>
-            {isRu ? "Системная папка..." : "System Picker..."}
+            {isRu ? "Системная..." : "Picker..."}
           </button>
         </div>
       </div>

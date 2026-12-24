@@ -423,3 +423,136 @@ pub fn create_mobile_project(app: AppHandle, name: String) -> Result<String, Str
     fs::create_dir_all(&target).map_err(|e| format!("Failed creating project: {e}"))?;
     Ok(normalize_path(&target))
 }
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &dst_path)?;
+        } else {
+            fs::copy(entry.path(), dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn move_entry(source_path: String, target_dir: String) -> Result<String, String> {
+    let from = Path::new(&source_path);
+    if !from.exists() {
+        return Err(format!("Source path does not exist: {source_path}"));
+    }
+    let file_name = from
+        .file_name()
+        .ok_or_else(|| "Invalid source path".to_string())?;
+    let dest_dir = Path::new(&target_dir);
+    if !dest_dir.exists() {
+        fs::create_dir_all(dest_dir)
+            .map_err(|e| format!("Failed to create target directory: {e}"))?;
+    }
+    if !dest_dir.is_dir() {
+        return Err("Target destination is not a directory".to_string());
+    }
+    let dest = dest_dir.join(file_name);
+    if from == dest {
+        return Ok(normalize_path(&dest));
+    }
+    if from.is_dir() {
+        let from_canon = fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+        let dir_canon = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
+        if dir_canon == from_canon || dir_canon.starts_with(&from_canon) {
+            return Err("Cannot move a folder into itself or a subfolder".to_string());
+        }
+    }
+    if dest.exists() {
+        return Err(format!(
+            "Item already exists in target folder: {}",
+            normalize_path(&dest)
+        ));
+    }
+
+    if let Err(_rename_err) = fs::rename(from, &dest) {
+        if from.is_dir() {
+            copy_dir_recursive(from, &dest)
+                .map_err(|e| format!("Failed copying folder during move: {e}"))?;
+            fs::remove_dir_all(from)
+                .map_err(|e| format!("Failed removing source folder after copy: {e}"))?;
+        } else {
+            fs::copy(from, &dest)
+                .map_err(|e| format!("Failed copying file during move: {e}"))?;
+            fs::remove_file(from)
+                .map_err(|e| format!("Failed removing source file after copy: {e}"))?;
+        }
+    }
+    Ok(normalize_path(&dest))
+}
+
+#[tauri::command]
+pub fn list_workspace_dirs(
+    root_path: String,
+    limit: Option<usize>,
+) -> Result<Vec<QuickFileItem>, String> {
+    let root = PathBuf::from(&root_path);
+    if !root.exists() {
+        return Err("Workspace path does not exist".to_string());
+    }
+    let max_items = limit.unwrap_or(1000);
+    let mut results = Vec::new();
+    let walker = WalkBuilder::new(&root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_string_lossy();
+            name != ".git" && name != "node_modules" && name != "target"
+        })
+        .build();
+
+    for entry in walker.flatten() {
+        if results.len() >= max_items {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir() && path != root {
+            let rel = path.strip_prefix(&root).unwrap_or(path);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            results.push(QuickFileItem {
+                name,
+                relative_path: normalize_path(rel),
+                path: normalize_path(path),
+            });
+        }
+    }
+    results.sort_by(|a, b| a.relative_path.to_lowercase().cmp(&b.relative_path.to_lowercase()));
+    Ok(results)
+}
+
+#[tauri::command]
+pub fn validate_directory_path(
+    dir_path: String,
+    create_if_missing: Option<bool>,
+) -> Result<String, String> {
+    let trimmed = dir_path.trim();
+    if trimmed.is_empty() {
+        return Err("Directory path is empty".to_string());
+    }
+    let p = Path::new(trimmed);
+    if !p.exists() {
+        if create_if_missing.unwrap_or(false) {
+            fs::create_dir_all(p).map_err(|e| format!("Failed to create directory: {e}"))?;
+        } else {
+            return Err(format!("Directory does not exist: {trimmed}"));
+        }
+    }
+    if !p.is_dir() {
+        return Err(format!("Path is not a directory: {trimmed}"));
+    }
+    Ok(normalize_path(p))
+}

@@ -6,6 +6,7 @@ import {
   FolderTree,
   GitBranch,
   Globe,
+  HardDrive,
   Image,
   Layout,
   Paintbrush,
@@ -19,9 +20,10 @@ import {
   Terminal,
   Type,
 } from "lucide-react";
-import { lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
+import { linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
 import { isTauriRuntime } from "../api/bridge";
 import { GithubSettingsTab } from "./GithubSettingsTab";
+import { LinuxSettingsTab } from "./LinuxSettingsTab";
 import { VeloxWebSettingsTab } from "./VeloxWebSettingsTab";
 import {
   CUSTOM_CSS_PRESETS,
@@ -62,6 +64,7 @@ interface SettingsViewProps {
   onInstallUpdate: () => void;
   onUpdateSettings: (next: VeloxSettings) => void;
   onOpenWorkspace?: (path: string) => void;
+  onOpenFile?: (path: string) => void;
   onWorkspaceChanged?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -77,6 +80,7 @@ type SettingsCategory =
   | "proxy"
   | "github"
   | "veloxweb"
+  | "linux"
   | "lsp"
   | "updates"
   | "json";
@@ -164,6 +168,7 @@ export function SettingsView({
   onInstallUpdate,
   onUpdateSettings,
   onOpenWorkspace,
+  onOpenFile,
   onWorkspaceChanged,
   onNotify,
 }: SettingsViewProps) {
@@ -181,6 +186,7 @@ export function SettingsView({
   const [proxyTesting, setProxyTesting] = useState(false);
   const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
   const [webSupported, setWebSupported] = useState(false);
+  const [linuxSupported, setLinuxSupported] = useState(false);
 
   useEffect(() => {
     setJsonDraft(JSON.stringify(settings, null, 2));
@@ -191,6 +197,7 @@ export function SettingsView({
     void lspApi.status().then(setActiveLsp).catch(() => {});
     if (isTauriRuntime()) {
       void webServerApi.isSupported().then(setWebSupported).catch(() => {});
+      void linuxApi.isSupported().then(setLinuxSupported).catch(() => {});
     }
   }, []);
 
@@ -322,6 +329,9 @@ export function SettingsView({
     { id: "github", label: s.catGithub, icon: <GitBranch size={15} /> },
     ...(webSupported
       ? [{ id: "veloxweb" as const, label: s.catVeloxWeb, icon: <Server size={15} /> }]
+      : []),
+    ...(linuxSupported
+      ? [{ id: "linux" as const, label: s.catLinux, icon: <HardDrive size={15} /> }]
       : []),
     { id: "lsp", label: s.catLsp, icon: <Cpu size={15} /> },
     { id: "updates", label: s.catUpdates, icon: <Download size={15} /> },
@@ -1979,6 +1989,18 @@ export function SettingsView({
             matchesFilter("velox web", "code-server", "browser", "server", "браузер", "сервер") && (
               <VeloxWebSettingsTab
                 language={settings.language}
+                onNotify={onNotify}
+              />
+            )}
+
+          {linuxSupported &&
+            (q || category === "linux") &&
+            matchesFilter("linux", "debian", "ubuntu", "proot", "vpn", "dns", "root", "контейнер", "линукс") && (
+              <LinuxSettingsTab
+                language={settings.language}
+                workspacePath={workspacePath}
+                onOpenWorkspace={onOpenWorkspace}
+                onOpenFile={onOpenFile}
                 onNotify={onNotify}
               />
             )}

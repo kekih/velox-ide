@@ -31,6 +31,7 @@ interface ActivityBarProps {
   ideaMode: boolean;
   pycharmMode: boolean;
   androidMode: boolean;
+  aiRunning?: boolean;
   language: UiLanguage;
   onSelectView: (view: SidebarView) => void;
   onToggleTerminal: () => void;
@@ -54,6 +55,7 @@ export function ActivityBar({
   ideaMode,
   pycharmMode,
   androidMode,
+  aiRunning,
   language,
   onSelectView,
   onToggleTerminal,
@@ -138,7 +140,8 @@ export function ActivityBar({
           onClick={() => onSelectView("ai")}
           title={s.aiTooltip}
         >
-          <Sparkles size={20} strokeWidth={1.75} />
+          <Sparkles size={20} strokeWidth={1.75} color={aiRunning ? "var(--accent)" : undefined} />
+          {aiRunning && <span className="activity-running-dot" />}
         </button>
 
         <button
