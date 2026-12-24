@@ -75,10 +75,16 @@ export function detectLanguage(filePath: string): LanguageMeta {
         badgeColor: "#ea580c",
         extension: () => java(),
       };
+    case "kt":
+      return {
+        label: "Kotlin",
+        badgeColor: "#7f52ff",
+        extension: () => java(),
+      };
     case "gradle":
     case "kts":
       return {
-        label: "Gradle",
+        label: "Gradle / KTS",
         badgeColor: "#0d9488",
         extension: () => java(),
       };

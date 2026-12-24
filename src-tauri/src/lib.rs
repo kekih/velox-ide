@@ -1,4 +1,5 @@
 mod ai;
+mod android;
 mod collab;
 mod fs_ops;
 mod git;
@@ -12,6 +13,7 @@ mod terminal;
 mod updater;
 
 use ai::AiState;
+use android::AndroidRunState;
 use collab::CollabState;
 use java::JavaRunState;
 use lsp::LspState;
@@ -32,6 +34,7 @@ pub fn run() {
         .manage(CollabState::new())
         .manage(JavaRunState::new())
         .manage(PythonRunState::new())
+        .manage(AndroidRunState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -83,6 +86,10 @@ pub fn run() {
             python::python_create_project,
             python::python_run_action,
             python::python_stop_run,
+            android::android_inspect_project,
+            android::android_create_project,
+            android::android_run_action,
+            android::android_stop_run,
             proxy::proxy_apply_config,
             proxy::proxy_test_connection,
             collab::collab_status,

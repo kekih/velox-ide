@@ -16,14 +16,23 @@ import {
   Package,
   Search,
   Settings,
+  Smartphone,
   Sparkles,
   Terminal,
   Wand2,
   X,
 } from "lucide-react";
-import { collabApi, fsApi, gitApi, javaApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi } from "./api/tauri";
+import { androidApi, collabApi, fsApi, gitApi, javaApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
+import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
+import { AndroidLayoutPreview } from "./components/AndroidLayoutPreview";
+import {
+  AndroidGenerateModal,
+  NewAndroidComponentModal,
+  NewAndroidProjectModal,
+} from "./components/AndroidModals";
+import { AndroidStudioToolbar } from "./components/AndroidStudioToolbar";
 import { BuiltInBrowser } from "./components/BuiltInBrowser";
 import { CodeEditor } from "./components/CodeEditor";
 import { CollabPanel } from "./components/CollabPanel";
@@ -66,6 +75,9 @@ import {
   WALLPAPER_PRESETS,
 } from "./themes";
 import type {
+  AndroidLogcatEntry,
+  AndroidProjectInfo,
+  AndroidRunConfig,
   BottomPanelMode,
   CollabChatMessage,
   CollabPresenceEvent,
@@ -114,6 +126,15 @@ import {
   type PythonGenAction,
   type PythonNewKind,
 } from "./utils/pythonEngine";
+import {
+  buildAndroidComponentFiles,
+  formatKotlinSource,
+  generateAndroidCodeSnippet,
+  inferAndroidPackage,
+  organizeKotlinImports,
+  type AndroidComponentKind,
+  type AndroidGenAction,
+} from "./utils/androidEngine";
 import { detectLanguage } from "./utils/language";
 import {
   getLspSpecForFile,
@@ -195,6 +216,17 @@ export function App() {
   const [newPyProjectOpen, setNewPyProjectOpen] = useState(false);
   const [newPyFileOpen, setNewPyFileOpen] = useState(false);
   const [pyGenerateOpen, setPyGenerateOpen] = useState(false);
+
+  const [androidInfo, setAndroidInfo] = useState<AndroidProjectInfo | null>(null);
+  const [selectedAndroidConfigId, setSelectedAndroidConfigId] =
+    useState<string>("install_run");
+  const [selectedDeviceSerial, setSelectedDeviceSerial] = useState<string>("");
+  const [logcatLogs, setLogcatLogs] = useState<AndroidLogcatEntry[]>([]);
+  const [logcatRunning, setLogcatRunning] = useState(false);
+  const logcatRunIdRef = useRef<string | null>(null);
+  const [newAndroidProjOpen, setNewAndroidProjOpen] = useState(false);
+  const [newAndroidCompOpen, setNewAndroidCompOpen] = useState(false);
+  const [androidGenOpen, setAndroidGenOpen] = useState(false);
 
   const [collabSnapshot, setCollabSnapshot] = useState<CollabSnapshot>({
     active: false,
@@ -914,6 +946,86 @@ export function App() {
     void refreshPythonProject();
   }, [refreshPythonProject, refreshToken]);
 
+  const refreshAndroidProject = useCallback(async () => {
+    try {
+      const info = await androidApi.inspectProject(
+        workspacePath,
+        settings.androidSdkPath
+      );
+      setAndroidInfo(info);
+    } catch {
+      setAndroidInfo(null);
+    }
+  }, [workspacePath, settings.androidSdkPath]);
+
+  useEffect(() => {
+    void refreshAndroidProject();
+  }, [refreshAndroidProject, refreshToken]);
+
+  useEffect(() => {
+    let unlistenAndroidOut: (() => void) | null = null;
+    let unlistenAndroidExit: (() => void) | null = null;
+    let unlistenLogcat: (() => void) | null = null;
+
+    void listen<{ runId: string; stream: string; line: string }>(
+      "android-run-output",
+      (ev) => {
+        if (ev.payload.runId !== activeRunIdRef.current) return;
+        const entry: JavaRunLogLine = {
+          stream: (ev.payload.stream as JavaRunLogLine["stream"]) || "stdout",
+          line: ev.payload.line,
+        };
+        if (activeRunStreamKindRef.current === "build") {
+          setBuildLogs((prev) => [...prev.slice(-800), entry]);
+        } else {
+          setRunLogs((prev) => [...prev.slice(-800), entry]);
+        }
+      }
+    ).then((fn) => {
+      unlistenAndroidOut = fn;
+    });
+
+    void listen<{ runId: string; exitCode: number; success: boolean }>(
+      "android-run-exit",
+      (ev) => {
+        if (ev.payload.runId === logcatRunIdRef.current) {
+          setLogcatRunning(false);
+          logcatRunIdRef.current = null;
+          return;
+        }
+        if (ev.payload.runId !== activeRunIdRef.current) return;
+        setJavaRunning(false);
+        const exitEntry: JavaRunLogLine = {
+          stream: ev.payload.success ? "system" : "stderr",
+          line: `Android task finished with exit code ${ev.payload.exitCode}`,
+        };
+        if (activeRunStreamKindRef.current === "build") {
+          setBuildLogs((prev) => [...prev, exitEntry]);
+        } else {
+          setRunLogs((prev) => [...prev, exitEntry]);
+        }
+      }
+    ).then((fn) => {
+      unlistenAndroidExit = fn;
+    });
+
+    void listen<AndroidLogcatEntry & { runId: string }>(
+      "android-logcat-line",
+      (ev) => {
+        if (ev.payload.runId !== logcatRunIdRef.current) return;
+        setLogcatLogs((prev) => [...prev.slice(-900), ev.payload]);
+      }
+    ).then((fn) => {
+      unlistenLogcat = fn;
+    });
+
+    return () => {
+      unlistenAndroidOut?.();
+      unlistenAndroidExit?.();
+      unlistenLogcat?.();
+    };
+  }, []);
+
   const refreshJavaProject = useCallback(async () => {
     try {
       const info = await javaApi.inspectProject(workspacePath, settings.javaHome);
@@ -933,7 +1045,14 @@ export function App() {
     void refreshWorkspaceIndex();
     void refreshJavaProject();
     void refreshPythonProject();
-  }, [refreshGit, refreshWorkspaceIndex, refreshJavaProject, refreshPythonProject]);
+    void refreshAndroidProject();
+  }, [
+    refreshGit,
+    refreshWorkspaceIndex,
+    refreshJavaProject,
+    refreshPythonProject,
+    refreshAndroidProject,
+  ]);
 
   const handleAiModifiedFile = useCallback(
     async (modifiedPath: string) => {
@@ -1240,6 +1359,31 @@ export function App() {
   const activeIsPython = Boolean(
     activeTab?.kind === "file" && activeTab.path.toLowerCase().endsWith(".py")
   );
+  const activeIsAndroidCode = Boolean(
+    activeTab?.kind === "file" &&
+      /\.(kt|kts|java|xml)$/i.test(activeTab.path)
+  );
+  const activeIsAndroidDesignable = Boolean(
+    activeTab?.kind === "file" &&
+      ((activeTab.path.toLowerCase().endsWith(".xml") &&
+        (activeTab.path.includes("/res/layout") ||
+          activeTab.content.includes("http://schemas.android.com/apk/res/android"))) ||
+        (activeTab.path.toLowerCase().endsWith(".kt") &&
+          (activeTab.content.includes("@Composable") ||
+            activeTab.content.includes("@Preview"))))
+  );
+
+  const androidRunConfigs = useMemo<AndroidRunConfig[]>(() => {
+    const list: AndroidRunConfig[] = [
+      { id: "install_run", label: "app (Install & Launch)", kind: "install_run", target: "" },
+      { id: "build_debug", label: "Gradle: assembleDebug", kind: "build_debug", target: "assembleDebug" },
+      { id: "unit_test", label: "Tests: testDebugUnitTest", kind: "unit_test", target: "testDebugUnitTest" },
+      { id: "connected_test", label: "Instrumented: connectedAndroidTest", kind: "connected_test", target: "connectedDebugAndroidTest" },
+      { id: "lint", label: "Android Lint (lintDebug)", kind: "lint", target: "lintDebug" },
+      { id: "build_release", label: "Release: assembleRelease", kind: "build_release", target: "assembleRelease" },
+    ];
+    return list;
+  }, []);
 
   const pythonRunConfigs = useMemo<PythonRunConfig[]>(() => {
     const list: PythonRunConfig[] = [];
@@ -1354,15 +1498,31 @@ export function App() {
           ? "idea"
           : settings.ideMode === "idea"
           ? "pycharm"
+          : settings.ideMode === "pycharm"
+          ? "android"
           : "standard");
       updateSettings({ ...settings, ideMode: next });
-      if (next !== "idea" && sidebarView === "maven") {
-        setSidebarView(next === "pycharm" ? "python" : "explorer");
+      if (
+        (next !== "idea" && sidebarView === "maven") ||
+        (next !== "pycharm" && sidebarView === "python") ||
+        (next !== "android" && sidebarView === "android")
+      ) {
+        setSidebarView(
+          next === "idea"
+            ? "maven"
+            : next === "pycharm"
+            ? "python"
+            : next === "android"
+            ? "android"
+            : "explorer"
+        );
       }
-      if (next !== "pycharm" && sidebarView === "python") {
-        setSidebarView(next === "idea" ? "maven" : "explorer");
-      }
-      if (next === "standard" && (bottomPanelMode === "run" || bottomPanelMode === "build")) {
+      if (
+        next === "standard" &&
+        (bottomPanelMode === "run" ||
+          bottomPanelMode === "build" ||
+          bottomPanelMode === "logcat")
+      ) {
         setBottomPanelMode("terminal");
       }
       notify(
@@ -1370,6 +1530,8 @@ export function App() {
           ? "Switched to IntelliJ IDEA Java Mode"
           : next === "pycharm"
           ? "Switched to PyCharm Python Mode"
+          : next === "android"
+          ? "Switched to Android Studio Mode"
           : "Switched to Standard IDE Mode"
       );
     },
@@ -1445,12 +1607,292 @@ export function App() {
     if (!activeRunIdRef.current) return;
     if (activeRunIdRef.current.startsWith("py-")) {
       await pythonApi.stopRun(activeRunIdRef.current).catch(() => {});
+    } else if (activeRunIdRef.current.startsWith("as-")) {
+      await androidApi.stopRun(activeRunIdRef.current).catch(() => {});
     } else {
       await javaApi.stopRun(activeRunIdRef.current).catch(() => {});
     }
     setJavaRunning(false);
     notify("Process stopped.");
   }, [notify]);
+
+  const launchAndroidAction = useCallback(
+    async (
+      streamKind: "run" | "build",
+      actionKind:
+        | "install_run"
+        | "build_debug"
+        | "build_release"
+        | "unit_test"
+        | "connected_test"
+        | "lint"
+        | "clean"
+        | "gradle_sync"
+        | "gradle_task"
+        | "adb_screenshot"
+        | "adb_install_apk"
+        | "adb_uninstall"
+        | "adb_reverse"
+        | "adb_wifi_connect"
+        | "launch_avd",
+      target?: string | null,
+      explicitDeviceSerial?: string | null
+    ) => {
+      if (activeTab?.dirty && activeTab.kind === "file") {
+        await saveTab(activeTab.id);
+      }
+      const rid = `as-${Date.now()}`;
+      activeRunIdRef.current = rid;
+      activeRunStreamKindRef.current = streamKind;
+      setJavaRunning(true);
+      if (streamKind === "build") {
+        setBuildLogs([]);
+        setBottomPanelMode("build");
+      } else {
+        setRunLogs([]);
+        setBottomPanelMode("run");
+      }
+      setBottomPanelOpen(true);
+      const rawSerial = explicitDeviceSerial ?? selectedDeviceSerial;
+      const serial = rawSerial && !rawSerial.startsWith("avd:") ? rawSerial : null;
+
+      try {
+        const res = await androidApi.runAction({
+          runId: rid,
+          workspacePath,
+          actionKind,
+          target: target ?? null,
+          deviceSerial: serial,
+          androidSdkOverride: settings.androidSdkPath || null,
+        });
+        if (actionKind === "adb_screenshot" && res.endsWith(".png")) {
+          handleWorkspaceChanged();
+          notify(`Screenshot saved: ${res.split("/").pop()}`);
+        }
+        if (actionKind === "adb_wifi_connect" || actionKind === "launch_avd") {
+          setTimeout(() => void refreshAndroidProject(), 2500);
+        }
+      } catch (err) {
+        setJavaRunning(false);
+        const msg = String(err);
+        if (streamKind === "build") {
+          setBuildLogs((prev) => [...prev, { stream: "stderr", line: msg }]);
+        } else {
+          setRunLogs((prev) => [...prev, { stream: "stderr", line: msg }]);
+        }
+        notify(msg);
+      }
+    },
+    [
+      activeTab,
+      workspacePath,
+      selectedDeviceSerial,
+      settings.androidSdkPath,
+      handleWorkspaceChanged,
+      refreshAndroidProject,
+      notify,
+    ]
+  );
+
+  const handleRunAndroidSelected = useCallback(() => {
+    if (selectedDeviceSerial.startsWith("avd:")) {
+      const avd = selectedDeviceSerial.slice(4);
+      void launchAndroidAction("run", "launch_avd", avd);
+      return;
+    }
+    const cfg =
+      androidRunConfigs.find((c) => c.id === selectedAndroidConfigId) ??
+      androidRunConfigs[0];
+    if (cfg.kind === "install_run") {
+      const appId = androidInfo?.applicationId || androidInfo?.namespace;
+      const mainAct = androidInfo?.mainActivity;
+      const component =
+        appId && mainAct
+          ? `${appId}/${mainAct.startsWith(".") ? `${appId}${mainAct}` : mainAct}`
+          : null;
+      void launchAndroidAction("run", "install_run", component);
+    } else if (cfg.kind === "build_debug" || cfg.kind === "build_release" || cfg.kind === "lint") {
+      void launchAndroidAction("build", cfg.kind, cfg.target);
+    } else {
+      void launchAndroidAction("run", cfg.kind, cfg.target);
+    }
+  }, [
+    selectedDeviceSerial,
+    androidRunConfigs,
+    selectedAndroidConfigId,
+    androidInfo,
+    launchAndroidAction,
+  ]);
+
+  const handleStartLogcat = useCallback(
+    async (explicitSerial?: string) => {
+      if (logcatRunIdRef.current) {
+        await androidApi.stopRun(logcatRunIdRef.current).catch(() => {});
+      }
+      const rid = `logcat-${Date.now()}`;
+      logcatRunIdRef.current = rid;
+      setLogcatRunning(true);
+      setBottomPanelMode("logcat");
+      setBottomPanelOpen(true);
+      const rawSer = explicitSerial ?? selectedDeviceSerial;
+      const serial = rawSer && !rawSer.startsWith("avd:") ? rawSer : null;
+      try {
+        await androidApi.runAction({
+          runId: rid,
+          workspacePath,
+          actionKind: "logcat_start",
+          deviceSerial: serial,
+          androidSdkOverride: settings.androidSdkPath || null,
+        });
+      } catch (err) {
+        setLogcatRunning(false);
+        logcatRunIdRef.current = null;
+        notify(String(err));
+      }
+    },
+    [selectedDeviceSerial, workspacePath, settings.androidSdkPath, notify]
+  );
+
+  const handleStopLogcat = useCallback(async () => {
+    if (!logcatRunIdRef.current) return;
+    await androidApi.stopRun(logcatRunIdRef.current).catch(() => {});
+    logcatRunIdRef.current = null;
+    setLogcatRunning(false);
+  }, []);
+
+  const handleClearLogcat = useCallback(
+    async (explicitSerial?: string) => {
+      setLogcatLogs([]);
+      const rawSer = explicitSerial ?? selectedDeviceSerial;
+      const serial = rawSer && !rawSer.startsWith("avd:") ? rawSer : null;
+      await androidApi
+        .runAction({
+          runId: `lc-clr-${Date.now()}`,
+          workspacePath,
+          actionKind: "logcat_clear",
+          deviceSerial: serial,
+          androidSdkOverride: settings.androidSdkPath || null,
+        })
+        .catch(() => {});
+    },
+    [selectedDeviceSerial, workspacePath, settings.androidSdkPath]
+  );
+
+  const handleCreateAndroidProject = useCallback(
+    async (args: {
+      parentDir: string;
+      projectName: string;
+      packageName: string;
+      template: "compose" | "views_kt" | "views_java" | "bottom_nav";
+      minSdk: number;
+    }) => {
+      try {
+        const createdRoot = await androidApi.createProject(args);
+        setNewAndroidProjOpen(false);
+        setWorkspacePath(createdRoot);
+        setTabs((prev) =>
+          prev.filter((t) => t.kind === "settings" || t.kind === "guides")
+        );
+        setActiveTabId(null);
+        setDiagnosticsByFile({});
+        setSidebarView("android");
+        setSidebarOpen(true);
+        if (settings.ideMode !== "android") {
+          updateSettings({ ...settings, ideMode: "android" });
+        }
+        setRefreshToken((t) => t + 1);
+        const pkgRel = args.packageName.replace(/\./g, "/");
+        const entry =
+          args.template === "views_java"
+            ? `${createdRoot}/app/src/main/java/${pkgRel}/MainActivity.java`
+            : `${createdRoot}/app/src/main/kotlin/${pkgRel}/MainActivity.kt`;
+        setTimeout(() => {
+          void openFileTab(entry);
+        }, 200);
+        notify(`Created Android project: ${args.projectName}`);
+      } catch (err) {
+        notify(`Failed creating Android project: ${String(err)}`);
+      }
+    },
+    [settings, updateSettings, openFileTab, notify]
+  );
+
+  const handleCreateAndroidComponent = useCallback(
+    async (name: string, kind: AndroidComponentKind) => {
+      if (!workspacePath) {
+        notify("Open an Android project folder first.");
+        return;
+      }
+      const pkg =
+        androidInfo?.applicationId ||
+        androidInfo?.namespace ||
+        (activeTab?.kind === "file"
+          ? inferAndroidPackage(activeTab.content)
+          : "com.example.veloxapp");
+      const files = buildAndroidComponentFiles(kind, name, pkg);
+      try {
+        let firstOpened: string | null = null;
+        for (const f of files) {
+          const full = `${workspacePath}/${f.relPath}`;
+          await fsApi.writeFile(full, f.content);
+          firstOpened = full;
+        }
+        setNewAndroidCompOpen(false);
+        handleWorkspaceChanged();
+        if (firstOpened) await openFileTab(firstOpened);
+        notify(`Created Android ${kind}: ${name}`);
+      } catch (err) {
+        notify(String(err));
+      }
+    },
+    [workspacePath, androidInfo, activeTab, handleWorkspaceChanged, openFileTab, notify]
+  );
+
+  const handleGenerateAndroidCode = useCallback(
+    (action: AndroidGenAction) => {
+      if (!activeTab || activeTab.kind !== "file") return;
+      const hint = activeTab.title.replace(/\.(kt|java|xml)$/i, "");
+      const snippet = generateAndroidCodeSnippet(action, hint);
+      const sep = activeTab.content.endsWith("\n") ? "\n" : "\n\n";
+      const nextContent = `${activeTab.content}${sep}${snippet}`;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTab.id
+            ? { ...t, content: nextContent, dirty: nextContent !== t.savedContent }
+            : t
+        )
+      );
+      setAndroidGenOpen(false);
+      notify(`Generated Android template (${action})`);
+    },
+    [activeTab, notify]
+  );
+
+  const handleOrganizeKotlinImports = useCallback(() => {
+    if (!activeTab || activeTab.kind !== "file") return;
+    const next = organizeKotlinImports(activeTab.content);
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTab.id
+          ? { ...t, content: next, dirty: next !== t.savedContent }
+          : t
+      )
+    );
+    notify("Optimized imports");
+  }, [activeTab, notify]);
+
+  const handleFormatKotlin = useCallback(() => {
+    if (!activeTab || activeTab.kind !== "file") return;
+    const next = formatKotlinSource(activeTab.content);
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTab.id
+          ? { ...t, content: next, dirty: next !== t.savedContent }
+          : t
+      )
+    );
+    notify(`Formatted ${activeTab.title}`);
+  }, [activeTab, notify]);
 
   const handleRunPythonSelected = useCallback(() => {
     const cfg =
@@ -1996,7 +2438,9 @@ export function App() {
       if (e.key === "Shift" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
         const now = Date.now();
         if (
-          (settings.ideMode === "idea" || settings.ideMode === "pycharm") &&
+          (settings.ideMode === "idea" ||
+            settings.ideMode === "pycharm" ||
+            settings.ideMode === "android") &&
           now - lastShiftTapRef.current < 360
         ) {
           e.preventDefault();
@@ -2035,6 +2479,15 @@ export function App() {
         }
         return;
       }
+      if (e.altKey && e.key === "Insert" && settings.ideMode === "android") {
+        e.preventDefault();
+        if (activeIsAndroidCode) {
+          setAndroidGenOpen(true);
+        } else {
+          setNewAndroidCompOpen(true);
+        }
+        return;
+      }
       if (e.shiftKey && e.key === "F10" && settings.ideMode === "idea") {
         e.preventDefault();
         handleRunSelected();
@@ -2045,10 +2498,17 @@ export function App() {
         handleRunPythonSelected();
         return;
       }
+      if (e.shiftKey && e.key === "F10" && settings.ideMode === "android") {
+        e.preventDefault();
+        handleRunAndroidSelected();
+        return;
+      }
       if (
         e.shiftKey &&
         e.key === "F6" &&
-        (settings.ideMode === "idea" || settings.ideMode === "pycharm")
+        (settings.ideMode === "idea" ||
+          settings.ideMode === "pycharm" ||
+          settings.ideMode === "android")
       ) {
         e.preventDefault();
         handleRenameSymbol();
@@ -2065,25 +2525,36 @@ export function App() {
       } else if (e.key === "F9" && settings.ideMode === "pycharm") {
         e.preventDefault();
         void launchPythonAction("build", "lint_ruff");
+      } else if (e.key === "F9" && settings.ideMode === "android") {
+        e.preventDefault();
+        void launchAndroidAction("build", "build_debug", "assembleDebug");
       } else if (e.altKey && key === "l" && settings.ideMode === "idea") {
         e.preventDefault();
         handleFormatJava();
       } else if (e.altKey && key === "l" && settings.ideMode === "pycharm") {
         e.preventDefault();
         handleFormatPython();
+      } else if (e.altKey && key === "l" && settings.ideMode === "android") {
+        e.preventDefault();
+        handleFormatKotlin();
       } else if (e.altKey && key === "o" && settings.ideMode === "idea") {
         e.preventDefault();
         handleOrganizeImports();
       } else if (e.altKey && key === "o" && settings.ideMode === "pycharm") {
         e.preventDefault();
         handleOrganizePythonImports();
+      } else if (e.altKey && key === "o" && settings.ideMode === "android") {
+        e.preventDefault();
+        handleOrganizeKotlinImports();
       } else if (key === "," && !e.shiftKey) {
         e.preventDefault();
         openSettingsTab();
       } else if (
         e.shiftKey &&
         key === "p" &&
-        (settings.ideMode === "idea" || settings.ideMode === "pycharm")
+        (settings.ideMode === "idea" ||
+          settings.ideMode === "pycharm" ||
+          settings.ideMode === "android")
       ) {
         e.preventDefault();
         if (workspacePath) void refreshWorkspaceIndex();
@@ -2240,6 +2711,7 @@ export function App() {
       guidesActive={activeTab?.kind === "guides"}
       ideaMode={settings.ideMode === "idea"}
       pycharmMode={settings.ideMode === "pycharm"}
+      androidMode={settings.ideMode === "android"}
       language={settings.language}
       onSelectView={(view) => {
         if (view === "collab") setUnreadCollabChat(0);
@@ -2357,6 +2829,46 @@ export function App() {
             }}
           />
         )}
+        {sidebarView === "android" && (
+          <AndroidDevicePanel
+            workspacePath={workspacePath}
+            androidInfo={androidInfo}
+            selectedDeviceSerial={selectedDeviceSerial}
+            running={javaRunning}
+            language={settings.language}
+            onSelectDevice={setSelectedDeviceSerial}
+            onRefresh={() => void refreshAndroidProject()}
+            onRunGradleTask={(kind, target) =>
+              void launchAndroidAction(
+                kind === "unit_test" || kind === "connected_test" || kind === "install_run"
+                  ? "run"
+                  : "build",
+                kind,
+                target
+              )
+            }
+            onBootAvd={(avd) => void launchAndroidAction("run", "launch_avd", avd)}
+            onTakeScreenshot={(serial) =>
+              void launchAndroidAction("run", "adb_screenshot", null, serial)
+            }
+            onOpenLogcat={(serial) => void handleStartLogcat(serial)}
+            onClearLogcat={(serial) => void handleClearLogcat(serial)}
+            onWifiConnect={(addr) =>
+              void launchAndroidAction("run", "adb_wifi_connect", addr)
+            }
+            onReversePort={(port) =>
+              void launchAndroidAction("run", "adb_reverse", port)
+            }
+            onInstallApkPrompt={() => {
+              const p = window.prompt("Path to .apk file on disk:");
+              if (p?.trim()) {
+                void launchAndroidAction("run", "adb_install_apk", p.trim());
+              }
+            }}
+            onOpenFile={(fp) => void openFileTab(fp)}
+            onOpenNewProject={() => setNewAndroidProjOpen(true)}
+          />
+        )}
         {sidebarView === "ai" && (
           <AiPanel
             workspacePath={workspacePath}
@@ -2424,7 +2936,76 @@ export function App() {
 
   const searchEverywhereActions = useMemo(
     () =>
-      settings.ideMode === "pycharm"
+      settings.ideMode === "android"
+        ? [
+            {
+              id: "as-run-app",
+              label: "Run Android App (installDebug + Launch)",
+              shortcut: "Shift+F10",
+              run: handleRunAndroidSelected,
+            },
+            {
+              id: "as-build-apk",
+              label: "Build Debug APK (./gradlew assembleDebug)",
+              shortcut: "Ctrl+F9",
+              run: () => void launchAndroidAction("build", "build_debug", "assembleDebug"),
+            },
+            {
+              id: "as-gradle-sync",
+              label: "Sync Project with Gradle Files",
+              run: () => void launchAndroidAction("build", "gradle_sync"),
+            },
+            {
+              id: "as-logcat",
+              label: "Open & Start Android Logcat",
+              run: () => void handleStartLogcat(),
+            },
+            {
+              id: "as-screenshot",
+              label: "Capture ADB Device Screenshot",
+              run: () => void launchAndroidAction("run", "adb_screenshot"),
+            },
+            {
+              id: "as-new-project",
+              label: "New Android Project (Compose / XML)...",
+              run: () => setNewAndroidProjOpen(true),
+            },
+            {
+              id: "as-new-component",
+              label: "New Screen / Activity / ViewModel / Layout XML...",
+              shortcut: "Alt+Insert",
+              run: () => setNewAndroidCompOpen(true),
+            },
+            {
+              id: "as-generate",
+              label: "Generate Composable / ViewModel / Retrofit / Room...",
+              shortcut: "Alt+Insert",
+              run: () => {
+                if (activeIsAndroidCode) setAndroidGenOpen(true);
+                else notify("Open a .kt, .java, or .xml file first.");
+              },
+            },
+            {
+              id: "as-open-devices",
+              label: "Open Android SDK, ADB Devices & AVD Manager",
+              run: () => {
+                setSidebarView("android");
+                setSidebarOpen(true);
+              },
+            },
+            {
+              id: "mode-standard",
+              label: "Switch to Standard IDE Mode",
+              run: () => toggleIdeMode("standard"),
+            },
+            {
+              id: "open-settings",
+              label: "Open IDE Settings",
+              shortcut: "Ctrl+,",
+              run: openSettingsTab,
+            },
+          ]
+        : settings.ideMode === "pycharm"
         ? [
             {
               id: "py-run-selected",
@@ -2620,6 +3201,10 @@ export function App() {
       activeIsPython,
       handleOrganizePythonImports,
       handleFormatPython,
+      handleRunAndroidSelected,
+      launchAndroidAction,
+      handleStartLogcat,
+      activeIsAndroidCode,
     ]
   );
 
@@ -2630,6 +3215,8 @@ export function App() {
           ? "idea-mode"
           : settings.ideMode === "pycharm"
           ? "pycharm-mode"
+          : settings.ideMode === "android"
+          ? "android-mode"
           : ""
       } ${isMobileLayout ? "is-mobile" : ""}`}
     >
@@ -2729,6 +3316,8 @@ export function App() {
           onRunJava={() => {
             if (settings.ideMode === "pycharm") {
               handleRunPythonSelected();
+            } else if (settings.ideMode === "android") {
+              handleRunAndroidSelected();
             } else {
               handleRunSelected();
             }
@@ -2737,6 +3326,56 @@ export function App() {
             setBottomPanelMode("terminal");
             setBottomPanelOpen((v) => !v);
           }}
+        />
+      )}
+      {settings.ideMode === "android" && !isMobileLayout && (
+        <AndroidStudioToolbar
+          workspacePath={workspacePath}
+          androidInfo={androidInfo}
+          runConfigs={androidRunConfigs}
+          selectedConfigId={selectedAndroidConfigId}
+          selectedDeviceSerial={selectedDeviceSerial}
+          running={javaRunning}
+          gitBranch={gitStatus?.branch ?? ""}
+          isGitRepo={Boolean(gitStatus?.isRepo)}
+          activeIsAndroidCode={activeIsAndroidCode}
+          settings={settings}
+          onSelectConfig={setSelectedAndroidConfigId}
+          onSelectDevice={setSelectedDeviceSerial}
+          onRunSelected={handleRunAndroidSelected}
+          onStopRun={() => void handleStopPythonOrJava()}
+          onBuildDebugApk={() =>
+            void launchAndroidAction("build", "build_debug", "assembleDebug")
+          }
+          onGradleSync={() => void launchAndroidAction("build", "gradle_sync")}
+          onOpenLogcat={() => void handleStartLogcat()}
+          onTakeScreenshot={() => void launchAndroidAction("run", "adb_screenshot")}
+          onOpenSearchEverywhere={() => {
+            if (workspacePath) void refreshWorkspaceIndex();
+            setSearchEverywhereOpen(true);
+          }}
+          onOpenNewProject={() => setNewAndroidProjOpen(true)}
+          onOpenNewComponent={() => setNewAndroidCompOpen(true)}
+          onOpenGenerate={() => setAndroidGenOpen(true)}
+          onOrganizeImports={handleOrganizeKotlinImports}
+          onFormatKotlin={handleFormatKotlin}
+          onOpenRename={handleRenameSymbol}
+          onOpenDeviceManager={() => {
+            setSidebarView("android");
+            setSidebarOpen(true);
+          }}
+          onRefreshAndroid={() => void refreshAndroidProject()}
+          onOpenGit={() => {
+            setSidebarView("git");
+            setSidebarOpen(true);
+            void refreshGit();
+          }}
+          onOpenAi={() => {
+            setSidebarView("ai");
+            setSidebarOpen(true);
+          }}
+          onOpenSettings={openSettingsTab}
+          onSwitchMode={(m) => toggleIdeMode(m)}
         />
       )}
       {settings.ideMode === "pycharm" && !isMobileLayout && (
@@ -2950,6 +3589,39 @@ export function App() {
                       })}
                     </div>
                   )}
+
+                {activeIsAndroidDesignable && activeTab && (
+                  <div className="html-mode-switcher">
+                    {(
+                      [
+                        ["code", ui.langCode === "RU" ? "Код" : "Code"],
+                        ["split", "Split"],
+                        ["design", "Design"],
+                      ] as const
+                    ).map(([modeId, lbl]) => {
+                      const cur = activeTab.androidViewMode ?? "code";
+                      return (
+                        <button
+                          key={modeId}
+                          className={`html-mode-btn ${cur === modeId ? "active" : ""}`}
+                          onClick={() =>
+                            setTabs((prev) =>
+                              prev.map((t) =>
+                                t.id === activeTab.id
+                                  ? { ...t, androidViewMode: modeId }
+                                  : t
+                              )
+                            )
+                          }
+                          title="Android Studio Compose / XML Layout Preview"
+                        >
+                          {modeId === "design" && <Smartphone size={11} color="#3ddc84" />}
+                          <span>{lbl}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -2966,7 +3638,95 @@ export function App() {
 
             <div className="editor-stage">
               {!activeTab ? (
-                  settings.ideMode === "pycharm" ? (
+                  settings.ideMode === "android" ? (
+                    <div className="welcome-screen">
+                      <div className="idea-welcome-badge android">
+                        <Smartphone size={15} />
+                        <span>{ui.androidWelcomeBadge}</span>
+                      </div>
+                      <div className="welcome-logo">VELOX ANDROID STUDIO</div>
+                      <p className="welcome-subtitle">{ui.androidWelcomeSubtitle}</p>
+                      <div className="idea-env-strip">
+                        <span>SDK: {androidInfo?.sdkPath ? "Ready" : "Not set"}</span>
+                        <span>·</span>
+                        <span>ADB: {androidInfo?.devices.length ?? 0} device(s)</span>
+                        <span>·</span>
+                        <span>AVD: {androidInfo?.avds.length ?? 0}</span>
+                        <span>·</span>
+                        <span>
+                          UI: {(androidInfo?.uiToolkit || "none").toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="welcome-actions">
+                        <button
+                          className="welcome-card"
+                          onClick={() => setNewAndroidProjOpen(true)}
+                        >
+                          <Hammer size={18} color="#3ddc84" />
+                          <div>
+                            <strong>{ui.androidNewProject}</strong>
+                            <span>Jetpack Compose / Views XML</span>
+                          </div>
+                        </button>
+                        <button
+                          className="welcome-card"
+                          onClick={() => void handleOpenFolder()}
+                        >
+                          <FolderOpen size={18} />
+                          <div>
+                            <strong>{ui.androidOpenProject}</strong>
+                            <span>Ctrl+O</span>
+                          </div>
+                        </button>
+                        <button
+                          className="welcome-card"
+                          onClick={() => setNewAndroidCompOpen(true)}
+                        >
+                          <FilePlus2 size={18} />
+                          <div>
+                            <strong>{ui.androidNewComponent}</strong>
+                            <span>Activity / Composable / Layout XML</span>
+                          </div>
+                        </button>
+                        <button
+                          className="welcome-card"
+                          onClick={() => {
+                            setSidebarView("android");
+                            setSidebarOpen(true);
+                          }}
+                        >
+                          <Smartphone size={18} color="#3ddc84" />
+                          <div>
+                            <strong>{ui.androidDeviceTool}</strong>
+                            <span>ADB / AVD / Gradle Tasks</span>
+                          </div>
+                        </button>
+                        <button
+                          className="welcome-card"
+                          onClick={() => void handleStartLogcat()}
+                        >
+                          <Terminal size={18} color="#3ddc84" />
+                          <div>
+                            <strong>Logcat Monitor</strong>
+                            <span>Live Device & App Logs</span>
+                          </div>
+                        </button>
+                        <button
+                          className="welcome-card"
+                          onClick={() => {
+                            if (workspacePath) void refreshWorkspaceIndex();
+                            setSearchEverywhereOpen(true);
+                          }}
+                        >
+                          <Search size={18} />
+                          <div>
+                            <strong>{ui.ideaSearchEverywhere}</strong>
+                            <span>Shift+Shift</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  ) : settings.ideMode === "pycharm" ? (
                     <div className="welcome-screen">
                       <div className="idea-welcome-badge pycharm">
                         <Code2 size={15} />
@@ -3317,6 +4077,56 @@ export function App() {
                     />
                   </div>
                 </div>
+              ) : activeIsAndroidDesignable &&
+                (activeTab.androidViewMode ?? "code") !== "code" ? (
+                <div
+                  className={`html-split-container mode-${
+                    activeTab.androidViewMode === "design" ? "preview" : "split"
+                  }`}
+                >
+                  {activeTab.androidViewMode === "split" && (
+                    <div className="html-split-code">
+                      <CodeEditor
+                        tabId={activeTab.id}
+                        filePath={activeTab.path}
+                        workspacePath={workspacePath}
+                        content={activeTab.content}
+                        jumpLine={activeTab.jumpLine}
+                        jumpCol={activeTab.jumpCol}
+                        settings={settings}
+                        diagnostics={diagnosticsByFile[activeTab.path] ?? []}
+                        remoteCursors={activeRemoteEditorCursors}
+                        onChange={(value) => {
+                          setTabs((prev) =>
+                            prev.map((t) =>
+                              t.id === activeTab.id
+                                ? {
+                                    ...t,
+                                    content: value,
+                                    dirty: value !== t.savedContent,
+                                  }
+                                : t
+                            )
+                          );
+                          if (collabSnapshot.active) {
+                            scheduleCollabDocSync(getCollabRelPath(activeTab), value);
+                          }
+                        }}
+                        onSave={() => void saveTab(activeTab.id)}
+                        onCursorChange={handleEditorCursorChange}
+                        onSymbolsChange={setActiveSymbols}
+                        onGoToLocation={(p, l, c) => void openFileTab(p, l, c)}
+                      />
+                    </div>
+                  )}
+                  <div className="html-split-preview">
+                    <AndroidLayoutPreview
+                      filePath={activeTab.path}
+                      source={activeTab.content}
+                      language={settings.language}
+                    />
+                  </div>
+                </div>
               ) : (
                 <CodeEditor
                   tabId={activeTab.id}
@@ -3373,6 +4183,11 @@ export function App() {
             runLogs={runLogs}
             buildLogs={buildLogs}
             javaRunning={javaRunning}
+            logcatLogs={logcatLogs}
+            logcatRunning={logcatRunning}
+            onStartLogcat={() => void handleStartLogcat()}
+            onStopLogcat={() => void handleStopLogcat()}
+            onClearLogcat={() => void handleClearLogcat()}
             onStopJavaRun={() => void handleStopPythonOrJava()}
             onClearJavaLogs={(kind) => {
               if (kind === "run") setRunLogs([]);
@@ -3399,13 +4214,18 @@ export function App() {
 
       <MobileCodingBar
         visible={isMobileLayout && activeTab?.kind === "file"}
-        isJava={activeIsJava || activeIsPython}
+        isJava={activeIsJava || activeIsPython || activeIsAndroidCode}
         onOpenGenerate={() => {
           if (activeIsPython) setPyGenerateOpen(true);
-          else setGenerateModalOpen(true);
+          else if (settings.ideMode === "android" || activeIsAndroidCode) {
+            setAndroidGenOpen(true);
+          } else {
+            setGenerateModalOpen(true);
+          }
         }}
         onFormatJava={() => {
           if (activeIsPython) handleFormatPython();
+          else if (activeIsAndroidCode) handleFormatKotlin();
           else handleFormatJava();
         }}
       />
@@ -3516,6 +4336,26 @@ export function App() {
         parsed={parsedActivePythonInfo}
         onClose={() => setPyGenerateOpen(false)}
         onGenerate={handleGeneratePythonCode}
+      />
+
+      <NewAndroidProjectModal
+        open={newAndroidProjOpen}
+        defaultParentDir={workspacePath ?? ""}
+        onClose={() => setNewAndroidProjOpen(false)}
+        onCreate={(args) => void handleCreateAndroidProject(args)}
+      />
+
+      <NewAndroidComponentModal
+        open={newAndroidCompOpen}
+        onClose={() => setNewAndroidCompOpen(false)}
+        onCreate={(name, kind) => void handleCreateAndroidComponent(name, kind)}
+      />
+
+      <AndroidGenerateModal
+        open={androidGenOpen}
+        fileName={activeTab?.title ?? ""}
+        onClose={() => setAndroidGenOpen(false)}
+        onGenerate={handleGenerateAndroidCode}
       />
 
       <SearchEverywhereModal

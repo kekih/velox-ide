@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -10,6 +10,7 @@ import {
   Hammer,
   Play,
   Plus,
+  Smartphone,
   Square,
   Terminal as TerminalIcon,
   Trash2,
@@ -19,6 +20,7 @@ import { ptyApi } from "../api/tauri";
 import { getTerminalTheme } from "../themes";
 import { getStrings } from "../utils/i18n";
 import type {
+  AndroidLogcatEntry,
   BottomPanelMode,
   JavaRunLogLine,
   LspDiagnosticItem,
@@ -38,6 +40,11 @@ interface TerminalPanelProps {
   runLogs: JavaRunLogLine[];
   buildLogs: JavaRunLogLine[];
   javaRunning: boolean;
+  logcatLogs?: AndroidLogcatEntry[];
+  logcatRunning?: boolean;
+  onStartLogcat?: () => void;
+  onStopLogcat?: () => void;
+  onClearLogcat?: () => void;
   onStopJavaRun: () => void;
   onClearJavaLogs: (kind: "run" | "build") => void;
   onOpenJavaLocation: (fileHint: string, line: number) => void;
@@ -218,6 +225,11 @@ export function TerminalPanel({
   runLogs,
   buildLogs,
   javaRunning,
+  logcatLogs = [],
+  logcatRunning = false,
+  onStartLogcat,
+  onStopLogcat,
+  onClearLogcat,
   onStopJavaRun,
   onClearJavaLogs,
   onOpenJavaLocation,
@@ -230,9 +242,22 @@ export function TerminalPanel({
   onOpenProblem,
 }: TerminalPanelProps) {
   const s = getStrings(settings.language);
+  const [logcatLevel, setLogcatLevel] = useState<string>("ALL");
+  const [logcatQuery, setLogcatQuery] = useState("");
   const errCount = problems.filter((p) => p.severity === "error").length;
   const warnCount = problems.filter((p) => p.severity === "warning").length;
   const termBg = getTerminalTheme(settings).background ?? "var(--bg-root)";
+
+  const filteredLogcat = useMemo(() => {
+    const q = logcatQuery.trim().toLowerCase();
+    return logcatLogs.filter((l) => {
+      if (logcatLevel !== "ALL" && l.level !== logcatLevel) return false;
+      if (!q) return true;
+      return (
+        l.tag.toLowerCase().includes(q) || l.message.toLowerCase().includes(q)
+      );
+    });
+  }, [logcatLogs, logcatLevel, logcatQuery]);
 
   return (
     <section
@@ -257,6 +282,7 @@ export function TerminalPanel({
 
           {(settings.ideMode === "idea" ||
             settings.ideMode === "pycharm" ||
+            settings.ideMode === "android" ||
             runLogs.length > 0) && (
             <button
               className={`panel-mode-tab ${mode === "run" ? "active" : ""}`}
@@ -272,6 +298,7 @@ export function TerminalPanel({
 
           {(settings.ideMode === "idea" ||
             settings.ideMode === "pycharm" ||
+            settings.ideMode === "android" ||
             buildLogs.length > 0) && (
             <button
               className={`panel-mode-tab ${mode === "build" ? "active" : ""}`}
@@ -281,6 +308,19 @@ export function TerminalPanel({
               <span>{s.buildTab}</span>
               {buildLogs.length > 0 && (
                 <span className="count-pill">{buildLogs.length}</span>
+              )}
+            </button>
+          )}
+
+          {(settings.ideMode === "android" || logcatLogs.length > 0) && (
+            <button
+              className={`panel-mode-tab ${mode === "logcat" ? "active" : ""}`}
+              onClick={() => onChangeMode("logcat")}
+            >
+              <Smartphone size={12} color="#3ddc84" />
+              <span>{s.logcatTab}</span>
+              {logcatLogs.length > 0 && (
+                <span className="count-pill">{logcatLogs.length}</span>
               )}
             </button>
           )}
@@ -403,7 +443,7 @@ export function TerminalPanel({
             </div>
           ) : (
             (mode === "run" ? runLogs : buildLogs).map((entry, idx) => {
-              const stackMatch = entry.line.match(/([A-Za-z0-9_/$\\.-]+\.java):(\d+)/);
+              const stackMatch = entry.line.match(/([A-Za-z0-9_/$\\.-]+\.(?:java|kt)):(\d+)/);
               return (
                 <div
                   key={`${idx}-${entry.stream}`}
@@ -425,6 +465,76 @@ export function TerminalPanel({
               );
             })
           )}
+        </div>
+      )}
+
+      {mode === "logcat" && (
+        <div className="logcat-body">
+          <div className="logcat-toolbar">
+            {!logcatRunning ? (
+              <button
+                className="secondary-btn mini"
+                onClick={onStartLogcat}
+              >
+                <Play size={11} color="#3ddc84" />
+                <span>Start Logcat</span>
+              </button>
+            ) : (
+              <button
+                className="secondary-btn mini"
+                onClick={onStopLogcat}
+              >
+                <Square size={11} color="var(--red)" />
+                <span>Stop</span>
+              </button>
+            )}
+            <button className="secondary-btn mini" onClick={onClearLogcat}>
+              <Trash2 size={11} />
+              <span>Clear</span>
+            </button>
+            <div className="logcat-levels">
+              {["ALL", "V", "D", "I", "W", "E"].map((lvl) => (
+                <button
+                  key={lvl}
+                  className={`logcat-lvl-btn lvl-${lvl} ${
+                    logcatLevel === lvl ? "active" : ""
+                  }`}
+                  onClick={() => setLogcatLevel(lvl)}
+                >
+                  {lvl}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              className="setting-text-input logcat-filter"
+              placeholder="Filter tag / message..."
+              value={logcatQuery}
+              onChange={(e) => setLogcatQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="logcat-rows">
+            {filteredLogcat.length === 0 ? (
+              <div className="problems-empty">
+                Press Start Logcat to stream live Android device logs (adb logcat).
+              </div>
+            ) : (
+              filteredLogcat.map((item, idx) => (
+                <div
+                  key={`${idx}-${item.timestamp}`}
+                  className={`logcat-row lvl-${item.level}`}
+                >
+                  <span className="lc-time">{item.timestamp || "--:--:--"}</span>
+                  <span className={`lc-lvl badge-${item.level}`}>{item.level}</span>
+                  <span className="lc-tag" title={item.tag}>
+                    {item.tag}
+                  </span>
+                  <span className="lc-msg">{item.message}</span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
     </section>

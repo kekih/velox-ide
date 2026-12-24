@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  AndroidProjectInfo,
   BrowserFetchResult,
   CollabMemberAclOverride,
   CollabPresencePayload,
@@ -278,6 +279,51 @@ export const pythonApi = {
     pythonPathOverride?: string | null;
   }) => invoke<string>("python_run_action", args),
   stopRun: (runId: string) => invoke<void>("python_stop_run", { runId }),
+};
+
+export const androidApi = {
+  inspectProject: (
+    workspacePath: string | null,
+    androidSdkOverride?: string
+  ) =>
+    invoke<AndroidProjectInfo>("android_inspect_project", {
+      workspacePath,
+      androidSdkOverride: androidSdkOverride || null,
+    }),
+  createProject: (args: {
+    parentDir: string;
+    projectName: string;
+    packageName: string;
+    template: "compose" | "views_kt" | "views_java" | "bottom_nav";
+    minSdk: number;
+  }) => invoke<string>("android_create_project", args),
+  runAction: (args: {
+    runId: string;
+    workspacePath: string | null;
+    actionKind:
+      | "install_run"
+      | "build_debug"
+      | "build_release"
+      | "unit_test"
+      | "connected_test"
+      | "lint"
+      | "clean"
+      | "gradle_sync"
+      | "gradle_task"
+      | "adb_screenshot"
+      | "adb_install_apk"
+      | "adb_uninstall"
+      | "adb_reverse"
+      | "adb_wifi_connect"
+      | "launch_avd"
+      | "logcat_start"
+      | "logcat_clear";
+    target?: string | null;
+    deviceSerial?: string | null;
+    extraArgs?: string | null;
+    androidSdkOverride?: string | null;
+  }) => invoke<string>("android_run_action", args),
+  stopRun: (runId: string) => invoke<void>("android_stop_run", { runId }),
 };
 
 export const proxyApi = {

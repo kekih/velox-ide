@@ -126,6 +126,12 @@ export function PyCharmToolbar({
           >
             {s.modePycharm}
           </button>
+          <button
+            className={`mode-switch-btn ${settings.ideMode === "android" ? "active android" : ""}`}
+            onClick={() => onSwitchMode("android")}
+          >
+            {s.modeAndroid}
+          </button>
         </div>
 
         <button

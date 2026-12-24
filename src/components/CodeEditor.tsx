@@ -54,6 +54,7 @@ import type {
 import { getBuiltinCompletionsForFile } from "../utils/completions";
 import { computeJavaStaticInspections } from "../utils/javaEngine";
 import { computePythonStaticInspections } from "../utils/pythonEngine";
+import { computeAndroidStaticInspections } from "../utils/androidEngine";
 import {
   createGhostTextExtension,
   setGhostTextEffect,
@@ -684,6 +685,14 @@ export function CodeEditor({
         ? [...diagnostics, ...computeJavaStaticInspections(filePath, doc.toString())]
         : settings.ideMode === "pycharm" && lowerPath.endsWith(".py")
         ? [...diagnostics, ...computePythonStaticInspections(filePath, doc.toString())]
+        : settings.ideMode === "android"
+        ? [
+            ...diagnostics,
+            ...computeAndroidStaticInspections(filePath, doc.toString()),
+            ...(lowerPath.endsWith(".java")
+              ? computeJavaStaticInspections(filePath, doc.toString())
+              : []),
+          ]
         : diagnostics;
     const cmDiagnostics: Diagnostic[] = [];
     for (const d of mergedDiags) {

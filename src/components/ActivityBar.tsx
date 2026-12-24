@@ -9,6 +9,7 @@ import {
   Plug,
   Search,
   Settings,
+  Smartphone,
   Sparkles,
   Terminal,
   Users,
@@ -29,6 +30,7 @@ interface ActivityBarProps {
   guidesActive: boolean;
   ideaMode: boolean;
   pycharmMode: boolean;
+  androidMode: boolean;
   language: UiLanguage;
   onSelectView: (view: SidebarView) => void;
   onToggleTerminal: () => void;
@@ -51,6 +53,7 @@ export function ActivityBar({
   guidesActive,
   ideaMode,
   pycharmMode,
+  androidMode,
   language,
   onSelectView,
   onToggleTerminal,
@@ -117,6 +120,16 @@ export function ActivityBar({
             title={s.pythonTooltip}
           >
             <Package size={20} strokeWidth={1.75} />
+          </button>
+        )}
+
+        {androidMode && (
+          <button
+            className={`activity-btn ${sidebarOpen && activeView === "android" ? "active" : ""}`}
+            onClick={() => onSelectView("android")}
+            title={s.androidTooltip}
+          >
+            <Smartphone size={20} strokeWidth={1.75} color="#3ddc84" />
           </button>
         )}
 

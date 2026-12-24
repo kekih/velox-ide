@@ -4,6 +4,17 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-24
+
+### Added
+- **Full Android Studio Mode (`src-tauri/src/android.rs`, `src/components/AndroidStudioToolbar.tsx`, `src/components/AndroidDevicePanel.tsx`, `src/components/AndroidLayoutPreview.tsx`, `src/components/AndroidModals.tsx`):**
+  - Added 4th IDE mode (**Android Studio**) selectable from the top mode switcher, StatusBar menu, Settings (**Custom ANDROID_HOME / SDK**), and mobile header chip (`AS`).
+  - **Android SDK, Gradle, ADB & AVD Manager:** Auto-detects `ANDROID_HOME` / `ANDROID_SDK_ROOT`, `adb`, `emulator`, `./gradlew`, parses `build.gradle(.kts)` (`applicationId`, `namespace`, `compileSdk`, `minSdk`, `targetSdk`, dependencies) and `AndroidManifest.xml` components (`Activity`, `Service`, `Receiver`, permissions).
+  - **Device & Emulator Controls:** Lists USB/Wi-Fi ADB devices and AVD emulators in the toolbar selector & sidebar (`Boot AVD`, `adb connect` Wi-Fi debugging, `adb reverse`, `adb install -r` APK, one-click ADB Screenshot capture into project, Run `installDebug` + auto-launch `MainActivity` via `am start`, `assembleDebug`, `assembleRelease`, `testDebugUnitTest`, `connectedDebugAndroidTest`, `lintDebug`, `clean`, and `Gradle Sync`).
+  - **Live Logcat Console (`src/components/TerminalPanel.tsx`):** Real-time `adb logcat -v time` streaming with `V/D/I/W/E` level filter pills, tag/message search, Start/Stop/Clear controls, and clickable Kotlin/Java stacktrace jump links.
+  - **XML Layout & Jetpack Compose Split/Design Preview (`src/components/AndroidLayoutPreview.tsx`, `src/utils/androidEngine.ts`):** Added **Code | Split | Design** toggle in the tab bar for `res/layout/*.xml` and `@Composable`/`@Preview` `.kt` files with Phone/Tablet frames, Material Light/Dark theme switch, and **Blueprint wireframe** view.
+  - **Kotlin / Compose Tooling & Wizards (`src/utils/completions.ts`, `src/utils/language.ts`, `src/components/AndroidModals.tsx`):** Added Kotlin (`.kt`/`.kts`) language support, Jetpack Compose & Android XML completions, Android Lint / Compose / StrictMode static inspections, `Alt+Insert` component/project wizards (Jetpack Compose Material 3, Bottom Nav Tabs, Kotlin Views + XML, Java Views + XML), Kotlin import optimizer (`Ctrl+Alt+O`), and formatter (`Ctrl+Alt+L`).
+
 ## [0.5.1] - 2026-12-23
 
 ### Added

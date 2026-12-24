@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
   language: "ru",
   javaHome: "",
   pythonPath: "",
+  androidSdkPath: "",
 
   theme: "velox-midnight",
   accentColor: "#3b82f6",

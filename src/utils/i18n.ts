@@ -26,6 +26,7 @@ export interface IdeStrings {
   browserTooltip: string;
   mavenTooltip: string;
   pythonTooltip: string;
+  androidTooltip: string;
 
   // Explorer
   newFile: string;
@@ -90,6 +91,7 @@ export interface IdeStrings {
   problemsTab: string;
   runTab: string;
   buildTab: string;
+  logcatTab: string;
   newTerminal: string;
   hidePanel: string;
   clearConsole: string;
@@ -103,9 +105,11 @@ export interface IdeStrings {
   modeStandard: string;
   modeIdea: string;
   modePycharm: string;
+  modeAndroid: string;
   modeStandardDesc: string;
   modeIdeaDesc: string;
   modePycharmDesc: string;
+  modeAndroidDesc: string;
   terminalBtn: string;
   guidesBtn: string;
   updateBtn: string;
@@ -134,6 +138,12 @@ export interface IdeStrings {
   pycharmNewFile: string;
   pycharmPackagesTool: string;
   pycharmConsole: string;
+  androidWelcomeBadge: string;
+  androidWelcomeSubtitle: string;
+  androidNewProject: string;
+  androidOpenProject: string;
+  androidNewComponent: string;
+  androidDeviceTool: string;
 
   // Quick Open & Diff
   quickOpenPlaceholder: string;
@@ -205,6 +215,7 @@ const EN_STRINGS: IdeStrings = {
   browserTooltip: "Built-in Browser",
   mavenTooltip: "Maven / Gradle / JDK Tool Window",
   pythonTooltip: "Python Packages, Venv & Interpreter",
+  androidTooltip: "Android Studio SDK, ADB Devices & AVD Manager",
 
   newFile: "New File",
   newFolder: "New Folder",
@@ -262,6 +273,7 @@ const EN_STRINGS: IdeStrings = {
   problemsTab: "Problems",
   runTab: "Run",
   buildTab: "Build",
+  logcatTab: "Logcat",
   newTerminal: "New Terminal",
   hidePanel: "Hide Bottom Panel (Ctrl+`)",
   clearConsole: "Clear Console",
@@ -274,9 +286,11 @@ const EN_STRINGS: IdeStrings = {
   modeStandard: "Standard",
   modeIdea: "IDEA Java",
   modePycharm: "PyCharm",
+  modeAndroid: "Android Studio",
   modeStandardDesc: "Universal VS Code workflow, AI & MCP",
   modeIdeaDesc: "Java JDK, Maven, Gradle, JUnit & Alt+Insert",
   modePycharmDesc: "Python, .venv, pip, pytest, FastAPI/Django",
+  modeAndroidDesc: "Kotlin, Jetpack Compose, Gradle, ADB, Logcat & AVD",
   terminalBtn: "Terminal",
   guidesBtn: "Guides",
   updateBtn: "Update",
@@ -304,6 +318,12 @@ const EN_STRINGS: IdeStrings = {
   pycharmNewFile: "New Python File",
   pycharmPackagesTool: "Python Packages & Venv",
   pycharmConsole: "Python Console (REPL)",
+  androidWelcomeBadge: "ANDROID STUDIO MODE",
+  androidWelcomeSubtitle: "Kotlin & Java · Jetpack Compose & XML Design Preview · Gradle · ADB & Logcat · AVD Emulator",
+  androidNewProject: "New Android Project",
+  androidOpenProject: "Open Android Project",
+  androidNewComponent: "New Component / Layout",
+  androidDeviceTool: "ADB Devices, SDK & AVD",
 
   quickOpenPlaceholder: "Type a file name or path to open...",
   quickOpenEmpty: "No matching files found.",
@@ -372,6 +392,7 @@ const RU_STRINGS: IdeStrings = {
   browserTooltip: "Встроенный браузер",
   mavenTooltip: "Панель Maven / Gradle / JDK",
   pythonTooltip: "Пакеты Python, .venv и интерпретатор",
+  androidTooltip: "Android Studio: SDK, устройства ADB, эмуляторы AVD",
 
   newFile: "Новый файл",
   newFolder: "Новая папка",
@@ -429,6 +450,7 @@ const RU_STRINGS: IdeStrings = {
   problemsTab: "Проблемы",
   runTab: "Запуск",
   buildTab: "Сборка",
+  logcatTab: "Logcat",
   newTerminal: "Новый терминал",
   hidePanel: "Скрыть нижнюю панель (Ctrl+`)",
   clearConsole: "Очистить консоль",
@@ -441,9 +463,11 @@ const RU_STRINGS: IdeStrings = {
   modeStandard: "Обычный",
   modeIdea: "IDEA Java",
   modePycharm: "PyCharm",
+  modeAndroid: "Android Studio",
   modeStandardDesc: "Универсальный редактор в стиле VS Code",
   modeIdeaDesc: "Java JDK, Maven, Gradle, JUnit и Alt+Insert",
   modePycharmDesc: "Python, .venv, pip, pytest, FastAPI и Django",
+  modeAndroidDesc: "Kotlin, Jetpack Compose, XML-превью, Gradle, ADB, Logcat и AVD",
   terminalBtn: "Терминал",
   guidesBtn: "Гайды",
   updateBtn: "Обновить до",
@@ -471,6 +495,12 @@ const RU_STRINGS: IdeStrings = {
   pycharmNewFile: "Новый Python-файл",
   pycharmPackagesTool: "Пакеты Python и .venv",
   pycharmConsole: "Консоль Python (REPL)",
+  androidWelcomeBadge: "РЕЖИМ ANDROID STUDIO",
+  androidWelcomeSubtitle: "Kotlin и Java · Compose и XML Design Preview · Gradle · ADB и Logcat · Эмуляторы AVD",
+  androidNewProject: "Новый Android-проект",
+  androidOpenProject: "Открыть Android-проект",
+  androidNewComponent: "Новый экран / Layout",
+  androidDeviceTool: "ADB-устройства, SDK и AVD",
 
   quickOpenPlaceholder: "Введите имя или путь к файлу...",
   quickOpenEmpty: "Подходящие файлы не найдены.",

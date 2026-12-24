@@ -12,6 +12,7 @@ import {
   Globe,
   Layers,
   Settings,
+  Smartphone,
   Terminal,
   Users,
 } from "lucide-react";
@@ -110,10 +111,16 @@ export function StatusBar({
         <div className="status-mode-wrap" ref={modeWrapRef}>
           <button
             className={`status-mode-pill ${
-              ideMode === "idea" ? "idea" : ideMode === "pycharm" ? "pycharm" : ""
+              ideMode === "idea"
+                ? "idea"
+                : ideMode === "pycharm"
+                ? "pycharm"
+                : ideMode === "android"
+                ? "android"
+                : ""
             }`}
             onClick={() => setModeMenuOpen((v) => !v)}
-            title="Выбрать режим IDE: Обычный / IDEA / PyCharm"
+            title="Выбрать режим IDE: Обычный / IDEA / PyCharm / Android Studio"
             aria-expanded={modeMenuOpen}
           >
             {ideMode === "idea" ? (
@@ -125,6 +132,11 @@ export function StatusBar({
               <>
                 <Code2 size={11} />
                 <span>{s.modePycharm}</span>
+              </>
+            ) : ideMode === "android" ? (
+              <>
+                <Smartphone size={11} />
+                <span>{s.modeAndroid}</span>
               </>
             ) : (
               <>
@@ -180,6 +192,21 @@ export function StatusBar({
                   <span>{s.modePycharmDesc}</span>
                 </div>
                 {ideMode === "pycharm" && <Check size={13} className="status-mode-check" />}
+              </button>
+
+              <button
+                className={`status-mode-option ${ideMode === "android" ? "active" : ""}`}
+                onClick={() => {
+                  onSelectMode("android");
+                  setModeMenuOpen(false);
+                }}
+              >
+                <Smartphone size={14} color="#3ddc84" />
+                <div className="status-mode-option-text">
+                  <strong>{s.modeAndroid}</strong>
+                  <span>{s.modeAndroidDesc}</span>
+                </div>
+                {ideMode === "android" && <Check size={13} className="status-mode-check" />}
               </button>
             </div>
           )}

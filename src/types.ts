@@ -53,13 +53,14 @@ export interface EditorTab {
   jumpCol?: number;
   diffStaged?: boolean;
   htmlViewMode?: "code" | "split" | "preview";
+  androidViewMode?: "code" | "split" | "design";
   isCollabRemote?: boolean;
   collabRelPath?: string;
   collabReadOnly?: boolean;
   browserUrl?: string;
 }
 
-export type IdeMode = "standard" | "idea" | "pycharm";
+export type IdeMode = "standard" | "idea" | "pycharm" | "android";
 export type UiLanguage = "ru" | "en";
 
 export type SidebarView =
@@ -69,10 +70,11 @@ export type SidebarView =
   | "outline"
   | "maven"
   | "python"
+  | "android"
   | "ai"
   | "mcp"
   | "collab";
-export type BottomPanelMode = "terminal" | "problems" | "run" | "build";
+export type BottomPanelMode = "terminal" | "problems" | "run" | "build" | "logcat";
 
 export interface JavaEntryPoint {
   className: string;
@@ -156,6 +158,73 @@ export interface PythonRunConfig {
   label: string;
   kind: "file" | "module" | "test" | "pytestAll" | "lint" | "currentFile";
   target: string;
+}
+
+export interface AndroidDeviceInfo {
+  serial: string;
+  model: string;
+  product: string;
+  state: string;
+  androidVersion: string | null;
+  isEmulator: boolean;
+  transport: string;
+}
+
+export interface AndroidManifestComponent {
+  kind: string;
+  name: string;
+  exported: string | null;
+  intentActions: string[];
+}
+
+export interface AndroidDependencyItem {
+  config: string;
+  notation: string;
+}
+
+export interface AndroidProjectInfo {
+  sdkPath: string | null;
+  adbPath: string | null;
+  emulatorPath: string | null;
+  gradleVersion: string | null;
+  javaVersion: string | null;
+  projectName: string;
+  applicationId: string | null;
+  namespace: string | null;
+  compileSdk: string | null;
+  minSdk: string | null;
+  targetSdk: string | null;
+  versionName: string | null;
+  versionCode: string | null;
+  uiToolkit: "compose" | "views" | "hybrid" | "none" | string;
+  isAndroidProject: boolean;
+  hasGradles?: boolean;
+  hasGradlew: boolean;
+  modules: string[];
+  gradleTasks: string[];
+  avds: string[];
+  devices: AndroidDeviceInfo[];
+  manifestComponents: AndroidManifestComponent[];
+  dependencies: AndroidDependencyItem[];
+  mainActivity: string | null;
+  layoutFiles: string[];
+  composeFiles: string[];
+}
+
+export interface AndroidRunConfig {
+  id: string;
+  label: string;
+  kind: "install_run" | "build_debug" | "build_release" | "unit_test" | "connected_test" | "lint" | "gradle_task";
+  target: string;
+}
+
+export interface AndroidLogcatEntry {
+  timestamp: string;
+  pid: string;
+  level: "V" | "D" | "I" | "W" | "E" | "F" | "A" | string;
+  tag: string;
+  message: string;
+  raw: string;
 }
 
 export interface TerminalTab {
@@ -356,6 +425,7 @@ export interface VeloxSettings {
   language: UiLanguage;
   javaHome: string;
   pythonPath: string;
+  androidSdkPath: string;
 
   theme: ThemeId;
   accentColor: string;

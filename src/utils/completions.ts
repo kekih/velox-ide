@@ -296,12 +296,68 @@ const JAVA_COMPLETIONS: Completion[] = [
   { label: "@SuppressWarnings", type: "keyword" },
 ];
 
+const KOTLIN_ANDROID_COMPLETIONS: Completion[] = [
+  { label: "fun", type: "keyword" },
+  { label: "val", type: "keyword" },
+  { label: "var", type: "keyword" },
+  { label: "class", type: "keyword" },
+  { label: "data class", type: "keyword", apply: "data class Item(\n    val id: String\n)" },
+  { label: "object", type: "keyword" },
+  { label: "companion object", type: "keyword", apply: "companion object {\n    private const val TAG = \"App\"\n}" },
+  { label: "sealed interface", type: "keyword" },
+  { label: "suspend fun", type: "keyword" },
+  { label: "when", type: "keyword" },
+  { label: "override fun", type: "keyword" },
+  { label: "@Composable", type: "function", detail: "Jetpack Compose", apply: "@Composable\nfun Screen(modifier: Modifier = Modifier) {\n    \n}" },
+  { label: "@Preview", type: "function", detail: "Compose Preview", apply: "@Preview(showBackground = true)\n@Composable\nfun ScreenPreview() {\n    \n}" },
+  { label: "remember", type: "function", detail: "Compose state", apply: "remember { mutableStateOf(\"\") }" },
+  { label: "LaunchedEffect", type: "function", detail: "Compose coroutine", apply: "LaunchedEffect(Unit) {\n    \n}" },
+  { label: "Scaffold", type: "function", detail: "Material3 Scaffold" },
+  { label: "Column", type: "function", detail: "Compose Column" },
+  { label: "Row", type: "function", detail: "Compose Row" },
+  { label: "Box", type: "function", detail: "Compose Box" },
+  { label: "Card", type: "function", detail: "Material3 Card" },
+  { label: "Text", type: "function", detail: "Material3 Text", apply: 'Text("")' },
+  { label: "Button", type: "function", detail: "Material3 Button", apply: 'Button(onClick = { }) {\n    Text("Click")\n}' },
+  { label: "OutlinedTextField", type: "function", detail: "Material3 TextField" },
+  { label: "Modifier", type: "class", detail: "androidx.compose.ui.Modifier" },
+  { label: "MutableStateFlow", type: "class", detail: "kotlinx.coroutines.flow" },
+  { label: "StateFlow", type: "interface", detail: "kotlinx.coroutines.flow" },
+  { label: "viewModelScope", type: "property", detail: "androidx.lifecycle" },
+  { label: "Log.d", type: "function", apply: 'Log.d(TAG, "")' },
+  { label: "Intent", type: "class", detail: "android.content.Intent" },
+  { label: "findViewById", type: "method" },
+  { label: "Toast.makeText", type: "function", apply: 'Toast.makeText(this, "", Toast.LENGTH_SHORT).show()' },
+];
+
+const XML_ANDROID_COMPLETIONS: Completion[] = [
+  { label: "android:layout_width", type: "property", apply: 'android:layout_width="match_parent"' },
+  { label: "android:layout_height", type: "property", apply: 'android:layout_height="wrap_content"' },
+  { label: "android:orientation", type: "property", apply: 'android:orientation="vertical"' },
+  { label: "android:padding", type: "property", apply: 'android:padding="16dp"' },
+  { label: "android:text", type: "property", apply: 'android:text=""' },
+  { label: "android:id", type: "property", apply: 'android:id="@+id/"' },
+  { label: "android:exported", type: "property", apply: 'android:exported="true"' },
+  { label: "LinearLayout", type: "class" },
+  { label: "ConstraintLayout", type: "class" },
+  { label: "TextView", type: "class" },
+  { label: "Button", type: "class" },
+  { label: "EditText", type: "class" },
+  { label: "RecyclerView", type: "class" },
+  { label: "uses-permission", type: "keyword", apply: '<uses-permission android:name="android.permission.INTERNET" />' },
+];
+
 export function getBuiltinCompletionsForFile(filePath: string): Completion[] {
   const lower = filePath.toLowerCase();
   const ext = lower.includes(".") ? lower.split(".").pop() ?? "" : "";
   switch (ext) {
     case "java":
       return JAVA_COMPLETIONS;
+    case "kt":
+    case "kts":
+      return KOTLIN_ANDROID_COMPLETIONS;
+    case "xml":
+      return XML_ANDROID_COMPLETIONS;
     case "ts":
     case "tsx":
     case "js":

@@ -10,6 +10,7 @@ import {
   Redo2,
   Save,
   Search,
+  Smartphone,
   Sparkles,
   Terminal,
   Undo2,
@@ -60,7 +61,13 @@ export function MobileHeader({
     ? workspacePath.split("/").pop() || workspacePath
     : s.noWorkspace;
   const nextMode: IdeMode =
-    ideMode === "standard" ? "idea" : ideMode === "idea" ? "pycharm" : "standard";
+    ideMode === "standard"
+      ? "idea"
+      : ideMode === "idea"
+      ? "pycharm"
+      : ideMode === "pycharm"
+      ? "android"
+      : "standard";
 
   return (
     <header className="mobile-header">
@@ -92,7 +99,7 @@ export function MobileHeader({
           </button>
         )}
 
-        {(ideMode === "idea" || ideMode === "pycharm") && (
+        {(ideMode === "idea" || ideMode === "pycharm" || ideMode === "android") && (
           <button
             className="mobile-icon-btn play"
             onClick={onRunJava}
@@ -121,20 +128,34 @@ export function MobileHeader({
 
         <button
           className={`mobile-mode-chip ${
-            ideMode === "idea" ? "idea" : ideMode === "pycharm" ? "pycharm" : ""
+            ideMode === "idea"
+              ? "idea"
+              : ideMode === "pycharm"
+              ? "pycharm"
+              : ideMode === "android"
+              ? "android"
+              : ""
           }`}
           onClick={() => onSelectMode(nextMode)}
-          title="Switch Mode: Standard / IDEA / PyCharm"
+          title="Switch Mode: Standard / IDEA / PyCharm / Android Studio"
         >
           {ideMode === "idea" ? (
             <Coffee size={13} />
           ) : ideMode === "pycharm" ? (
             <Code2 size={13} />
+          ) : ideMode === "android" ? (
+            <Smartphone size={13} />
           ) : (
             <Layers size={13} />
           )}
           <span>
-            {ideMode === "idea" ? "IDEA" : ideMode === "pycharm" ? "PY" : "STD"}
+            {ideMode === "idea"
+              ? "IDEA"
+              : ideMode === "pycharm"
+              ? "PY"
+              : ideMode === "android"
+              ? "AS"
+              : "STD"}
           </span>
         </button>
 

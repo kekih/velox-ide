@@ -1103,7 +1103,24 @@ export function SettingsView({
                     <option value="standard">Standard IDE (VS Code style)</option>
                     <option value="idea">IDEA Java Mode (IntelliJ IDEA style)</option>
                     <option value="pycharm">PyCharm Python Mode (JetBrains PyCharm style)</option>
+                    <option value="android">Android Studio Mode (Kotlin, Compose, Gradle & ADB)</option>
                   </select>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Custom ANDROID_HOME / SDK (Optional)</div>
+                    <div className="setting-desc">
+                      Override Android SDK path for ADB, Emulator AVD, and Gradle in Android Studio Mode.
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    placeholder="Auto-detect ANDROID_HOME / ANDROID_SDK_ROOT"
+                    value={settings.androidSdkPath}
+                    onChange={(e) => patch("androidSdkPath", e.target.value)}
+                  />
                 </div>
 
                 <div className="setting-row">
