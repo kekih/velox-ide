@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Copy,
   ExternalLink,
   FolderGit2,
   GitBranch,
+  Globe,
   KeyRound,
   Lock,
   LogOut,
@@ -13,13 +15,17 @@ import {
   Search,
   Sparkles,
   Star,
-  Terminal,
   Trash2,
   Unlock,
   UploadCloud,
 } from "lucide-react";
 import { githubApi, pickWorkspaceFolder } from "../api/tauri";
-import type { GithubAuthStatus, GithubRepoItem, UiLanguage } from "../types";
+import type {
+  GithubAuthStatus,
+  GithubDeviceCodeInfo,
+  GithubRepoItem,
+  UiLanguage,
+} from "../types";
 
 interface GithubSettingsTabProps {
   workspacePath?: string | null;
@@ -39,7 +45,14 @@ export function GithubSettingsTab({
   const isRu = language === "ru";
   const [auth, setAuth] = useState<GithubAuthStatus | null>(null);
   const [tokenInput, setTokenInput] = useState("");
+  const [showPatBox, setShowPatBox] = useState(false);
+  const [showDeviceBox, setShowDeviceBox] = useState(false);
+  const [oauthClientId, setOauthClientId] = useState(
+    () => localStorage.getItem("velox.githubOAuthClientId") || ""
+  );
+  const [deviceInfo, setDeviceInfo] = useState<GithubDeviceCodeInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
 
   const [repos, setRepos] = useState<GithubRepoItem[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
@@ -61,6 +74,16 @@ export function GithubSettingsTab({
   // Quick sync form
   const [commitMsg, setCommitMsg] = useState("Update via Velox IDE");
 
+  useEffect(() => {
+    localStorage.setItem("velox.githubOAuthClientId", oauthClientId);
+  }, [oauthClientId]);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
   const loadRepos = useCallback(async () => {
     setLoadingRepos(true);
     try {
@@ -75,7 +98,17 @@ export function GithubSettingsTab({
 
   const refreshAuth = useCallback(async () => {
     try {
-      const status = await githubApi.authStatus();
+      let status = await githubApi.authStatus();
+      if (
+        !status.connected &&
+        localStorage.getItem("velox.githubSignedOut") !== "1"
+      ) {
+        try {
+          status = await githubApi.autoConnect(false);
+        } catch {
+          // Silent auto-connect unavailable; show buttons
+        }
+      }
       setAuth(status);
       if (status.connected) {
         void loadRepos();
@@ -109,9 +142,85 @@ export function GithubSettingsTab({
     );
   }, [repos, repoSearch]);
 
+  const handleOneClickConnect = async () => {
+    setBusy(true);
+    localStorage.removeItem("velox.githubSignedOut");
+    try {
+      const res = await githubApi.autoConnect(true);
+      setAuth(res);
+      onNotify(
+        isRu
+          ? `Вход выполнен автоматически: @${res.username}`
+          : `Signed in automatically as @${res.username}`
+      );
+      void loadRepos();
+    } catch (err) {
+      setShowDeviceBox(true);
+      setShowPatBox(true);
+      onNotify(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartDeviceFlow = async () => {
+    if (!oauthClientId.trim()) {
+      onNotify(
+        isRu
+          ? "Введите OAuth Client ID (или нажмите «Войти в 1 клик» для системного браузерного OAuth)."
+          : "Enter a GitHub OAuth Client ID first."
+      );
+      return;
+    }
+    setBusy(true);
+    localStorage.removeItem("velox.githubSignedOut");
+    try {
+      const info = await githubApi.deviceStart(oauthClientId.trim());
+      setDeviceInfo(info);
+      void navigator.clipboard?.writeText(info.userCode).catch(() => {});
+      window.open(info.verificationUri, "_blank", "noopener,noreferrer");
+
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+      const stepMs = Math.max(5000, (info.interval || 5) * 1000);
+      pollTimerRef.current = window.setInterval(() => {
+        void githubApi
+          .devicePoll(oauthClientId.trim(), info.deviceCode)
+          .then((res) => {
+            if (res.status === "authorized" && res.auth) {
+              if (pollTimerRef.current) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              setDeviceInfo(null);
+              setAuth(res.auth);
+              onNotify(
+                isRu
+                  ? `Аккаунт @${res.auth.username} подключён через GitHub API!`
+                  : `Signed in via GitHub OAuth as @${res.auth.username}!`
+              );
+              void loadRepos();
+            } else if (res.status === "expired" || res.status === "error") {
+              if (pollTimerRef.current) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              setDeviceInfo(null);
+              onNotify(res.message || "Device authentication expired");
+            }
+          })
+          .catch(() => {});
+      }, stepMs);
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleLoginPat = async () => {
     if (!tokenInput.trim()) return;
     setBusy(true);
+    localStorage.removeItem("velox.githubSignedOut");
     try {
       const res = await githubApi.loginPat(tokenInput.trim());
       setAuth(res);
@@ -129,27 +238,15 @@ export function GithubSettingsTab({
     }
   };
 
-  const handleImportGhCli = async () => {
-    setBusy(true);
-    try {
-      const res = await githubApi.importGhCli();
-      setAuth(res);
-      onNotify(
-        isRu
-          ? `Аккаунт @${res.username} импортирован из GitHub CLI`
-          : `Imported @${res.username} from GitHub CLI`
-      );
-      void loadRepos();
-    } catch (err) {
-      onNotify(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleLogout = async () => {
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    localStorage.setItem("velox.githubSignedOut", "1");
     await githubApi.logout().catch(() => {});
     setRepos([]);
+    setDeviceInfo(null);
     await refreshAuth();
     onNotify(isRu ? "Вы вышли из GitHub" : "Signed out of GitHub");
   };
@@ -309,71 +406,141 @@ export function GithubSettingsTab({
       {!auth?.connected ? (
         <div className="github-auth-card">
           <div className="github-auth-header">
-            <KeyRound size={18} color="var(--accent)" />
+            <Globe size={20} color="var(--accent)" />
             <div>
               <strong>
-                {isRu ? "Войдите в свой аккаунт GitHub" : "Sign in to your GitHub account"}
+                {isRu ? "Быстрый вход в GitHub аккаунт" : "Quick Sign In to GitHub"}
               </strong>
               <p className="setting-desc" style={{ maxWidth: "none" }}>
                 {isRu
-                  ? "После входа вы сможете просматривать, создавать, клонировать и пушить репозитории прямо из IDE, а ИИ-агент получит инструменты для работы с вашим GitHub."
-                  : "Once connected, browse, create, clone, pull, and push GitHub repositories directly inside Velox IDE — and let the AI Agent manage them for you."}
+                  ? "Нажмите одну кнопку: IDE автоматически подтянет сессию (через системный OAuth / Git Credential Manager / gh) либо откроет вход через браузер."
+                  : "Click once to connect automatically via system browser OAuth / Git Credential Manager / gh CLI, or use GitHub OAuth Device Flow."}
               </p>
             </div>
           </div>
 
-          <div className="github-login-methods">
-            <div className="github-token-row">
-              <input
-                type="password"
-                className="setting-text-input"
-                placeholder={
-                  isRu
-                    ? "Вставьте GitHub Personal Access Token (ghp_... / github_pat_...)"
-                    : "Paste GitHub Personal Access Token (ghp_... / github_pat_...)"
-                }
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleLoginPat();
-                }}
-              />
-              <button
-                className="primary-btn"
-                disabled={busy || !tokenInput.trim()}
-                onClick={() => void handleLoginPat()}
-              >
-                {isRu ? "Войти" : "Sign In"}
-              </button>
-            </div>
+          <div className="github-quick-actions">
+            <button
+              className="primary-btn"
+              disabled={busy}
+              onClick={() => void handleOneClickConnect()}
+            >
+              <Sparkles size={14} />
+              <span>
+                {busy
+                  ? isRu
+                    ? "Подключение..."
+                    : "Connecting..."
+                  : isRu
+                  ? "Войти в GitHub в 1 клик (Авто)"
+                  : "Sign In with GitHub (Auto / 1-Click)"}
+              </span>
+            </button>
 
-            <div className="github-quick-actions">
-              <a
-                className="secondary-btn"
-                href="https://github.com/settings/tokens/new?description=Velox%20IDE&scopes=repo,read:user,workflow,delete_repo"
-                target="_blank"
-                rel="noreferrer"
-              >
-                <ExternalLink size={13} />
-                <span>
-                  {isRu ? "Создать токен на GitHub (1 клик)" : "Create Token on GitHub"}
-                </span>
-              </a>
+            <button
+              className="secondary-btn"
+              onClick={() => setShowDeviceBox((v) => !v)}
+            >
+              <Globe size={13} />
+              <span>
+                {isRu ? "Вход через браузер (OAuth Code)" : "Browser OAuth Flow"}
+              </span>
+            </button>
 
-              {auth?.ghCliAvailable && (
+            <button
+              className="secondary-btn"
+              onClick={() => setShowPatBox((v) => !v)}
+            >
+              <KeyRound size={13} />
+              <span>{isRu ? "По токену (PAT)" : "Use Token (PAT)"}</span>
+            </button>
+          </div>
+
+          {showDeviceBox && (
+            <div className="github-inline-form">
+              <div className="github-form-row">
+                <input
+                  type="text"
+                  className="setting-text-input"
+                  placeholder="GitHub OAuth App Client ID (e.g. Ov23li...)"
+                  value={oauthClientId}
+                  onChange={(e) => setOauthClientId(e.target.value)}
+                />
                 <button
-                  className="secondary-btn"
-                  disabled={busy}
-                  onClick={() => void handleImportGhCli()}
+                  className="primary-btn"
+                  disabled={busy || !oauthClientId.trim()}
+                  onClick={() => void handleStartDeviceFlow()}
                 >
-                  <Terminal size={13} />
+                  <ExternalLink size={13} />
                   <span>
-                    {isRu ? "Импортировать из GitHub CLI (gh)" : "Import from gh CLI"}
+                    {isRu ? "Войти через браузер" : "Authorize in Browser"}
                   </span>
                 </button>
+              </div>
+              {deviceInfo && (
+                <div className="github-device-code-box">
+                  <span>
+                    {isRu ? "Код подтверждения:" : "Verification Code:"}
+                  </span>
+                  <code>{deviceInfo.userCode}</code>
+                  <button
+                    className="secondary-btn mini"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(deviceInfo.userCode);
+                      onNotify("Code copied!");
+                    }}
+                  >
+                    <Copy size={11} />
+                  </button>
+                  <a
+                    className="secondary-btn mini"
+                    href={deviceInfo.verificationUri}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {isRu ? "Открыть GitHub" : "Open GitHub"}
+                  </a>
+                </div>
               )}
             </div>
-          </div>
+          )}
+
+          {showPatBox && (
+            <div className="github-inline-form">
+              <div className="github-token-row">
+                <input
+                  type="password"
+                  className="setting-text-input"
+                  placeholder={
+                    isRu
+                      ? "Вставьте GitHub Token (ghp_... / github_pat_...)"
+                      : "Paste GitHub Token (ghp_... / github_pat_...)"
+                  }
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleLoginPat();
+                  }}
+                />
+                <button
+                  className="primary-btn"
+                  disabled={busy || !tokenInput.trim()}
+                  onClick={() => void handleLoginPat()}
+                >
+                  {isRu ? "Войти по токену" : "Sign In"}
+                </button>
+                <a
+                  className="secondary-btn"
+                  href="https://github.com/settings/tokens/new?description=Velox%20IDE&scopes=repo,read:user,workflow,delete_repo"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink size={13} />
+                  <span>{isRu ? "Создать токен" : "Get Token"}</span>
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -401,8 +568,8 @@ export function GithubSettingsTab({
                 </div>
                 <div className="setting-desc" style={{ maxWidth: "none" }}>
                   {isRu
-                    ? "ИИ-агент может смотреть список репо, клонировать, коммитить, пушить, создавать Issues и PR."
-                    : "AI Agent can list repos, clone, commit & push, pull, create Issues and PRs."}
+                    ? "ИИ-агент может смотреть список репо, клонировать, коммитить, пушить, менять режимы IDE, создавать Issues и PR."
+                    : "AI Agent can list repos, clone, commit & push, switch IDE modes, create Issues and PRs."}
                 </div>
               </div>
             </div>

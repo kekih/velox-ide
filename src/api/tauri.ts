@@ -10,6 +10,8 @@ import type {
   GitDiffResult,
   GitStatusSummary,
   GithubAuthStatus,
+  GithubDeviceCodeInfo,
+  GithubDevicePollResult,
   GithubIssueItem,
   GithubRepoItem,
   JavaProjectInfo,
@@ -384,6 +386,15 @@ export const githubApi = {
   loginPat: (token: string) =>
     invoke<GithubAuthStatus>("github_login_pat", { token }),
   importGhCli: () => invoke<GithubAuthStatus>("github_import_gh_cli"),
+  autoConnect: (allowInteractive = true) =>
+    invoke<GithubAuthStatus>("github_auto_connect", { allowInteractive }),
+  deviceStart: (clientId: string) =>
+    invoke<GithubDeviceCodeInfo>("github_device_start", { clientId }),
+  devicePoll: (clientId: string, deviceCode: string) =>
+    invoke<GithubDevicePollResult>("github_device_poll", {
+      clientId,
+      deviceCode,
+    }),
   logout: () => invoke<void>("github_logout"),
   listRepos: (query?: string) =>
     invoke<GithubRepoItem[]>("github_list_repos", { query: query || null }),

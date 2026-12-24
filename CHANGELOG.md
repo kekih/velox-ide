@@ -4,6 +4,15 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-24
+
+### Added
+- **AI Agent IDE Mode Switching (`src/components/AiPanel.tsx`, `src/App.tsx`):**
+  - Added built-in `set_ide_mode` tool (`standard` | `idea` | `pycharm` | `android`) and active mode awareness in the AI system prompt so the user can ask the AI Agent to switch between Standard VS Code Mode, IntelliJ IDEA Java Mode, PyCharm Python Mode, and Android Studio Mode at any time.
+- **1-Click Automatic GitHub Sign-In & Browser OAuth Device Flow (`src-tauri/src/github.rs`, `src/components/GithubSettingsTab.tsx`):**
+  - Added `github_auto_connect` (1-click sign-in via system GitHub CLI / Git Credential Manager browser OAuth, automatically pulling `@username`, avatar, display name, and repositories via GitHub API, plus silent auto-login on opening Settings unless manually signed out).
+  - Added full **GitHub OAuth Device Flow** (`github_device_start` + `github_device_poll`) so users can authorize in the browser and automatically connect without manually copying tokens.
+
 ## [0.5.3] - 2026-12-24
 
 ### Added

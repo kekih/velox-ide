@@ -573,3 +573,17 @@ export interface GithubIssueItem {
   isPullRequest: boolean;
   updatedAt: string;
 }
+
+export interface GithubDeviceCodeInfo {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface GithubDevicePollResult {
+  status: "authorized" | "pending" | "slow_down" | "expired" | "error" | string;
+  auth: GithubAuthStatus | null;
+  message: string | null;
+}

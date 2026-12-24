@@ -24,6 +24,7 @@ import { aiApi, fsApi, gitApi, githubApi, mcpApi } from "../api/tauri";
 import type {
   EditorTab,
   GithubAuthStatus,
+  IdeMode,
   LspDiagnosticItem,
   McpServerSnapshot,
   VeloxSettings,
@@ -42,6 +43,7 @@ interface AiPanelProps {
   onFileModified: (path: string) => void;
   onOpenFolderPath?: (path: string) => void;
   onWorkspaceChanged?: () => void;
+  onSwitchMode?: (mode: IdeMode) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -267,6 +269,25 @@ const BUILTIN_TOOLS = [
   {
     type: "function",
     function: {
+      name: "set_ide_mode",
+      description:
+        "Switch Velox IDE mode between Standard (VS Code style), IDEA (Java), PyCharm (Python), and Android Studio (Kotlin/Compose/ADB/Gradle).",
+      parameters: {
+        type: "object",
+        properties: {
+          mode: {
+            type: "string",
+            enum: ["standard", "idea", "pycharm", "android"],
+            description: "Target IDE mode.",
+          },
+        },
+        required: ["mode"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "github_list_repos",
       description:
         "List or search repositories from the user's connected GitHub account.",
@@ -471,6 +492,7 @@ export function AiPanel({
   onFileModified,
   onOpenFolderPath,
   onWorkspaceChanged,
+  onSwitchMode,
   onNotify,
 }: AiPanelProps) {
   const initialStore = useRef(loadStoredSessions());
@@ -709,6 +731,27 @@ export function AiPanel({
         }
         const res = await aiApi.runCommand(workspacePath, command);
         return `Exit code: ${res.exitCode}\nSTDOUT:\n${res.stdout.slice(0, 8000)}\nSTDERR:\n${res.stderr.slice(0, 4000)}`;
+      }
+      if (name === "set_ide_mode") {
+        const raw = String(args.mode ?? "").toLowerCase().trim();
+        const mapped: IdeMode | null =
+          raw === "standard" || raw === "vscode"
+            ? "standard"
+            : raw === "idea" || raw === "java"
+            ? "idea"
+            : raw === "pycharm" || raw === "python"
+            ? "pycharm"
+            : raw === "android" || raw === "android_studio" || raw === "android-studio"
+            ? "android"
+            : null;
+        if (!mapped) {
+          return `Unsupported IDE mode "${raw}". Valid options: standard, idea, pycharm, android.`;
+        }
+        if (!onSwitchMode) {
+          return "Mode switcher callback is not connected.";
+        }
+        onSwitchMode(mapped);
+        return `Switched Velox IDE mode to: ${mapped}`;
       }
       if (name === "github_list_repos") {
         const repos = await githubApi.listRepos(
@@ -998,12 +1041,16 @@ export function AiPanel({
 
     const systemPrompt =
       mode === "agent"
-        ? `You are Velox AI Agent embedded inside Velox IDE. Workspace root: ${
+        ? `You are Velox AI Agent embedded inside Velox IDE. Current IDE Mode: ${
+            settings.ideMode
+          } (can switch via set_ide_mode to standard | idea | pycharm | android). Workspace root: ${
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine} Use tools to inspect files, edit code, search the project, manage GitHub repositories, or invoke connected MCP tools. Keep responses concise and accurate.`
-        : `You are Velox AI Assistant inside Velox IDE. Workspace root: ${
+          }. ${ghLine} Use tools to inspect files, edit code, search the project, switch IDE modes, manage GitHub repositories, or invoke connected MCP tools. Keep responses concise and accurate.`
+        : `You are Velox AI Assistant inside Velox IDE. Current IDE Mode: ${
+            settings.ideMode
+          }. Workspace root: ${
             workspacePath ?? "(none)"
           }. ${ghLine} Answer clearly and concisely.`;
 

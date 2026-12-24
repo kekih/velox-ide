@@ -2,8 +2,9 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT}
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::RwLock;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
@@ -67,6 +68,24 @@ pub struct GithubIssueItem {
     pub user: String,
     pub is_pull_request: bool,
     pub updated_at: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubDeviceCodeInfo {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubDevicePollResult {
+    pub status: String,
+    pub auth: Option<GithubAuthStatus>,
+    pub message: Option<String>,
 }
 
 pub struct GithubState {
@@ -156,6 +175,57 @@ fn check_cmd_exists(program: &str, args: &[&str]) -> bool {
     cmd.args(args);
     apply_hidden_window(&mut cmd);
     cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn try_gh_cli_token() -> Option<String> {
+    let mut cmd = Command::new("gh");
+    cmd.args(["auth", "token"]);
+    apply_hidden_window(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let tok = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if tok.is_empty() {
+        None
+    } else {
+        Some(tok)
+    }
+}
+
+fn try_git_credential_fill(allow_interactive: bool) -> Option<String> {
+    let mut cmd = Command::new("git");
+    if !allow_interactive {
+        cmd.args(["-c", "credential.interactive=never"]);
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        cmd.env("GCM_INTERACTIVE", "never");
+    } else {
+        cmd.env("GCM_INTERACTIVE", "always");
+    }
+    cmd.args(["credential", "fill"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_hidden_window(&mut cmd);
+
+    let mut child = cmd.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"protocol=https\nhost=github.com\n\n");
+    }
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if let Some(pass) = line.strip_prefix("password=") {
+            let trimmed = pass.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -411,6 +481,179 @@ pub fn github_logout(
     state: State<'_, GithubState>,
 ) -> Result<(), String> {
     state.set_and_persist(&app, None)
+}
+
+#[tauri::command]
+pub async fn github_auto_connect(
+    app: AppHandle,
+    state: State<'_, GithubState>,
+    proxy_state: State<'_, ProxyState>,
+    allow_interactive: bool,
+) -> Result<GithubAuthStatus, String> {
+    let (token, source) = tokio::task::spawn_blocking(move || {
+        if let Some(t) = try_gh_cli_token() {
+            return Some((t, "gh_cli".to_string()));
+        }
+        if let Some(t) = try_git_credential_fill(allow_interactive) {
+            return Some((t, "git_oauth".to_string()));
+        }
+        None
+    })
+    .await
+    .map_err(|e| format!("Credential lookup task failed: {e}"))?
+    .ok_or_else(|| {
+        "Не удалось автоматически получить сессию GitHub через Git/gh CLI. Используйте вход через браузер (OAuth) или токен.".to_string()
+    })?;
+
+    let (username, name, avatar_url, html_url) = fetch_user_profile(&proxy_state, &token).await?;
+    let stored = StoredGithubAuth {
+        token,
+        username: username.clone(),
+        name: name.clone(),
+        avatar_url: avatar_url.clone(),
+        html_url: html_url.clone(),
+        auth_source: source.clone(),
+    };
+    state.set_and_persist(&app, Some(stored))?;
+    Ok(GithubAuthStatus {
+        connected: true,
+        username,
+        name,
+        avatar_url,
+        html_url,
+        auth_source: source,
+        gh_cli_available: check_cmd_exists("gh", &["--version"]),
+        git_cli_available: check_cmd_exists("git", &["--version"]),
+    })
+}
+
+#[tauri::command]
+pub async fn github_device_start(
+    proxy_state: State<'_, ProxyState>,
+    client_id: String,
+) -> Result<GithubDeviceCodeInfo, String> {
+    let cid = client_id.trim().to_string();
+    if cid.is_empty() {
+        return Err("GitHub OAuth Client ID is required for Device Flow.".to_string());
+    }
+    let client = proxy_state.build_client(ProxyScope::Updater, Duration::from_secs(20))?;
+    let resp = client
+        .post("https://github.com/login/device/code")
+        .header(ACCEPT, "application/json")
+        .header(USER_AGENT, "velox-ide/0.5.4")
+        .form(&[("client_id", cid.as_str()), ("scope", "repo read:user workflow delete_repo")])
+        .send()
+        .await
+        .map_err(|e| format!("GitHub Device Flow request failed: {e}"))?;
+    if !resp.status().is_success() {
+        let st = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("GitHub Device Flow start failed ({st}): {body}"));
+    }
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed parsing device code response: {e}"))?;
+    if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
+        let desc = v.get("error_description").and_then(|d| d.as_str()).unwrap_or(err);
+        return Err(desc.to_string());
+    }
+    Ok(GithubDeviceCodeInfo {
+        device_code: v
+            .get("device_code")
+            .and_then(|x| x.as_str())
+            .ok_or("Missing device_code")?
+            .to_string(),
+        user_code: v
+            .get("user_code")
+            .and_then(|x| x.as_str())
+            .ok_or("Missing user_code")?
+            .to_string(),
+        verification_uri: v
+            .get("verification_uri")
+            .and_then(|x| x.as_str())
+            .unwrap_or("https://github.com/login/device")
+            .to_string(),
+        expires_in: v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(900),
+        interval: v.get("interval").and_then(|x| x.as_u64()).unwrap_or(5),
+    })
+}
+
+#[tauri::command]
+pub async fn github_device_poll(
+    app: AppHandle,
+    state: State<'_, GithubState>,
+    proxy_state: State<'_, ProxyState>,
+    client_id: String,
+    device_code: String,
+) -> Result<GithubDevicePollResult, String> {
+    let client = proxy_state.build_client(ProxyScope::Updater, Duration::from_secs(20))?;
+    let resp = client
+        .post("https://github.com/login/oauth/access_token")
+        .header(ACCEPT, "application/json")
+        .header(USER_AGENT, "velox-ide/0.5.4")
+        .form(&[
+            ("client_id", client_id.trim()),
+            ("device_code", device_code.trim()),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("GitHub Device poll failed: {e}"))?;
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed parsing poll response: {e}"))?;
+
+    if let Some(token) = v.get("access_token").and_then(|x| x.as_str()) {
+        let (username, name, avatar_url, html_url) =
+            fetch_user_profile(&proxy_state, token).await?;
+        let stored = StoredGithubAuth {
+            token: token.to_string(),
+            username: username.clone(),
+            name: name.clone(),
+            avatar_url: avatar_url.clone(),
+            html_url: html_url.clone(),
+            auth_source: "oauth_device".to_string(),
+        };
+        state.set_and_persist(&app, Some(stored))?;
+        return Ok(GithubDevicePollResult {
+            status: "authorized".to_string(),
+            auth: Some(GithubAuthStatus {
+                connected: true,
+                username,
+                name,
+                avatar_url,
+                html_url,
+                auth_source: "oauth_device".to_string(),
+                gh_cli_available: check_cmd_exists("gh", &["--version"]),
+                git_cli_available: check_cmd_exists("git", &["--version"]),
+            }),
+            message: None,
+        });
+    }
+
+    let err_code = v
+        .get("error")
+        .and_then(|x| x.as_str())
+        .unwrap_or("authorization_pending");
+    let desc = v
+        .get("error_description")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string());
+
+    let mapped = match err_code {
+        "authorization_pending" => "pending",
+        "slow_down" => "slow_down",
+        "expired_token" | "access_denied" => "expired",
+        _ => "error",
+    };
+
+    Ok(GithubDevicePollResult {
+        status: mapped.to_string(),
+        auth: None,
+        message: desc,
+    })
 }
 
 #[tauri::command]

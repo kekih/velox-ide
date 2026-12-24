@@ -2892,6 +2892,7 @@ export function App() {
               setRefreshToken((t) => t + 1);
             }}
             onWorkspaceChanged={handleWorkspaceChanged}
+            onSwitchMode={(m) => toggleIdeMode(m)}
             onNotify={notify}
           />
         )}
