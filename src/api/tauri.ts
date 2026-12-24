@@ -9,6 +9,9 @@ import type {
   FileEntry,
   GitDiffResult,
   GitStatusSummary,
+  GithubAuthStatus,
+  GithubIssueItem,
+  GithubRepoItem,
   JavaProjectInfo,
   LspServerInfo,
   McpServerSnapshot,
@@ -374,4 +377,110 @@ export const updaterApi = {
   checkGithub: () => invoke<UpdateCheckResult>("updater_check_github"),
   downloadAndInstall: (downloadUrl: string, assetName: string) =>
     invoke<void>("updater_download_and_install", { downloadUrl, assetName }),
+};
+
+export const githubApi = {
+  authStatus: () => invoke<GithubAuthStatus>("github_auth_status"),
+  loginPat: (token: string) =>
+    invoke<GithubAuthStatus>("github_login_pat", { token }),
+  importGhCli: () => invoke<GithubAuthStatus>("github_import_gh_cli"),
+  logout: () => invoke<void>("github_logout"),
+  listRepos: (query?: string) =>
+    invoke<GithubRepoItem[]>("github_list_repos", { query: query || null }),
+  createRepo: (args: {
+    name: string;
+    description?: string;
+    private: boolean;
+    autoInit: boolean;
+  }) =>
+    invoke<GithubRepoItem>("github_create_repo", {
+      name: args.name,
+      description: args.description || null,
+      private: args.private,
+      autoInit: args.autoInit,
+    }),
+  deleteRepo: (fullName: string) =>
+    invoke<void>("github_delete_repo", { fullName }),
+  cloneRepo: (args: {
+    repoOrUrl: string;
+    targetParentDir: string;
+    folderName?: string;
+  }) =>
+    invoke<string>("github_clone_repo", {
+      repoOrUrl: args.repoOrUrl,
+      targetParentDir: args.targetParentDir,
+      folderName: args.folderName || null,
+    }),
+  pullRepo: (repoPath: string) =>
+    invoke<string>("github_pull_repo", { repoPath }),
+  pushRepo: (args: {
+    repoPath: string;
+    commitMessage?: string;
+    stageAll: boolean;
+    remote?: string;
+    branch?: string;
+  }) =>
+    invoke<string>("github_push_repo", {
+      repoPath: args.repoPath,
+      commitMessage: args.commitMessage || null,
+      stageAll: args.stageAll,
+      remote: args.remote || null,
+      branch: args.branch || null,
+    }),
+  publishWorkspace: (args: {
+    workspacePath: string;
+    repoName: string;
+    description?: string;
+    private: boolean;
+  }) =>
+    invoke<GithubRepoItem>("github_publish_workspace", {
+      workspacePath: args.workspacePath,
+      repoName: args.repoName,
+      description: args.description || null,
+      private: args.private,
+    }),
+  createIssue: (args: { fullName: string; title: string; body?: string }) =>
+    invoke<GithubIssueItem>("github_create_issue", {
+      fullName: args.fullName,
+      title: args.title,
+      body: args.body || null,
+    }),
+  createPullRequest: (args: {
+    fullName: string;
+    title: string;
+    head: string;
+    base: string;
+    body?: string;
+  }) =>
+    invoke<GithubIssueItem>("github_create_pull_request", {
+      fullName: args.fullName,
+      title: args.title,
+      head: args.head,
+      base: args.base,
+      body: args.body || null,
+    }),
+  readRemoteFile: (args: {
+    fullName: string;
+    filePath: string;
+    gitRef?: string;
+  }) =>
+    invoke<string>("github_read_remote_file", {
+      fullName: args.fullName,
+      filePath: args.filePath,
+      gitRef: args.gitRef || null,
+    }),
+  writeRemoteFile: (args: {
+    fullName: string;
+    filePath: string;
+    content: string;
+    commitMessage: string;
+    branch?: string;
+  }) =>
+    invoke<string>("github_write_remote_file", {
+      fullName: args.fullName,
+      filePath: args.filePath,
+      content: args.content,
+      commitMessage: args.commitMessage,
+      branch: args.branch || null,
+    }),
 };

@@ -536,3 +536,40 @@ export interface UpdaterProgressEvent {
   percent: number;
   stage: string;
 }
+
+export interface GithubAuthStatus {
+  connected: boolean;
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+  htmlUrl: string | null;
+  authSource: string;
+  ghCliAvailable: boolean;
+  gitCliAvailable: boolean;
+}
+
+export interface GithubRepoItem {
+  id: number;
+  name: string;
+  fullName: string;
+  description: string | null;
+  private: boolean;
+  htmlUrl: string;
+  cloneUrl: string;
+  defaultBranch: string;
+  language: string | null;
+  stargazersCount: number;
+  forksCount: number;
+  updatedAt: string;
+  canPush: boolean;
+}
+
+export interface GithubIssueItem {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  user: string;
+  isPullRequest: boolean;
+  updatedAt: string;
+}

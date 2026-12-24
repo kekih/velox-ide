@@ -3,6 +3,7 @@ mod android;
 mod collab;
 mod fs_ops;
 mod git;
+mod github;
 mod java;
 mod lsp;
 mod mcp;
@@ -15,6 +16,7 @@ mod updater;
 use ai::AiState;
 use android::AndroidRunState;
 use collab::CollabState;
+use github::GithubState;
 use java::JavaRunState;
 use lsp::LspState;
 use mcp::McpState;
@@ -35,6 +37,7 @@ pub fn run() {
         .manage(JavaRunState::new())
         .manage(PythonRunState::new())
         .manage(AndroidRunState::new())
+        .manage(GithubState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -105,6 +108,21 @@ pub fn run() {
             updater::updater_current_version,
             updater::updater_check_github,
             updater::updater_download_and_install,
+            github::github_auth_status,
+            github::github_login_pat,
+            github::github_import_gh_cli,
+            github::github_logout,
+            github::github_list_repos,
+            github::github_create_repo,
+            github::github_delete_repo,
+            github::github_clone_repo,
+            github::github_pull_repo,
+            github::github_push_repo,
+            github::github_publish_workspace,
+            github::github_create_issue,
+            github::github_create_pull_request,
+            github::github_read_remote_file,
+            github::github_write_remote_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Velox IDE");

@@ -2880,6 +2880,18 @@ export function App() {
             onConsumeAttachments={() => setPendingAiAttachments([])}
             onOpenSettings={openSettingsTab}
             onFileModified={(p) => void handleAiModifiedFile(p)}
+            onOpenFolderPath={(dir) => {
+              setWorkspacePath(dir);
+              setTabs((prev) =>
+                prev.filter((t) => t.kind === "settings" || t.kind === "guides")
+              );
+              setActiveTabId(null);
+              setDiagnosticsByFile({});
+              setSidebarView("explorer");
+              setSidebarOpen(true);
+              setRefreshToken((t) => t + 1);
+            }}
+            onWorkspaceChanged={handleWorkspaceChanged}
             onNotify={notify}
           />
         )}
@@ -3981,6 +3993,7 @@ export function App() {
               ) : activeTab.kind === "settings" ? (
                 <SettingsView
                   settings={settings}
+                  workspacePath={workspacePath}
                   updateInfo={updateInfo}
                   checkingUpdate={checkingUpdate}
                   updateProgress={updateProgress}
@@ -3988,6 +4001,18 @@ export function App() {
                   onCheckUpdates={() => void checkForUpdates(false)}
                   onInstallUpdate={() => void installAvailableUpdate()}
                   onUpdateSettings={updateSettings}
+                  onOpenWorkspace={(dir) => {
+                    setWorkspacePath(dir);
+                    setTabs((prev) =>
+                      prev.filter((t) => t.kind === "settings" || t.kind === "guides")
+                    );
+                    setActiveTabId(null);
+                    setDiagnosticsByFile({});
+                    setSidebarView("explorer");
+                    setSidebarOpen(true);
+                    setRefreshToken((t) => t + 1);
+                  }}
+                  onWorkspaceChanged={handleWorkspaceChanged}
                   onNotify={notify}
                 />
               ) : activeTab.kind === "guides" ? (

@@ -20,9 +20,10 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { aiApi, fsApi, mcpApi } from "../api/tauri";
+import { aiApi, fsApi, gitApi, githubApi, mcpApi } from "../api/tauri";
 import type {
   EditorTab,
+  GithubAuthStatus,
   LspDiagnosticItem,
   McpServerSnapshot,
   VeloxSettings,
@@ -39,6 +40,8 @@ interface AiPanelProps {
   onConsumeAttachments: () => void;
   onOpenSettings: () => void;
   onFileModified: (path: string) => void;
+  onOpenFolderPath?: (path: string) => void;
+  onWorkspaceChanged?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -261,6 +264,192 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "github_list_repos",
+      description:
+        "List or search repositories from the user's connected GitHub account.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Optional filter query by repository name or description.",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_clone_repo",
+      description:
+        "Clone a GitHub repository locally (using signed-in GitHub credentials) and optionally open it as the IDE workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          repoOrUrl: {
+            type: "string",
+            description: "owner/repo, repo name, or https://github.com/owner/repo.git",
+          },
+          targetParentDir: {
+            type: "string",
+            description: "Directory inside which the repo folder will be created.",
+          },
+          folderName: { type: "string" },
+          openInWorkspace: {
+            type: "boolean",
+            description: "Whether to switch the IDE workspace to the cloned repo.",
+          },
+        },
+        required: ["repoOrUrl", "targetParentDir"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_create_repo",
+      description: "Create a new repository on the user's GitHub account.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          description: { type: "string" },
+          private: { type: "boolean" },
+          autoInit: { type: "boolean" },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_git_status",
+      description: "Check Git branch and changed/untracked files in the active workspace.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_pull",
+      description: "Pull latest commits from GitHub origin into the local repo.",
+      parameters: {
+        type: "object",
+        properties: {
+          repoPath: { type: "string", description: "Defaults to active workspacePath." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_commit_and_push",
+      description:
+        "Stage changes, create a Git commit, and push to GitHub using the signed-in GitHub account.",
+      parameters: {
+        type: "object",
+        properties: {
+          commitMessage: { type: "string" },
+          stageAll: { type: "boolean" },
+          branch: { type: "string" },
+          repoPath: { type: "string" },
+        },
+        required: ["commitMessage"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_publish_workspace",
+      description:
+        "Initialize Git (if needed), create a GitHub repository, commit all workspace files, and push to origin.",
+      parameters: {
+        type: "object",
+        properties: {
+          repoName: { type: "string" },
+          description: { type: "string" },
+          private: { type: "boolean" },
+        },
+        required: ["repoName"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_create_issue",
+      description: "Create a GitHub Issue on a repository.",
+      parameters: {
+        type: "object",
+        properties: {
+          fullName: { type: "string", description: "owner/repo" },
+          title: { type: "string" },
+          body: { type: "string" },
+        },
+        required: ["fullName", "title"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_create_pull_request",
+      description: "Create a GitHub Pull Request.",
+      parameters: {
+        type: "object",
+        properties: {
+          fullName: { type: "string", description: "owner/repo" },
+          title: { type: "string" },
+          head: { type: "string" },
+          base: { type: "string" },
+          body: { type: "string" },
+        },
+        required: ["fullName", "title", "head", "base"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_read_remote_file",
+      description: "Read a file directly from a GitHub repository via API without cloning.",
+      parameters: {
+        type: "object",
+        properties: {
+          fullName: { type: "string", description: "owner/repo" },
+          filePath: { type: "string" },
+          gitRef: { type: "string" },
+        },
+        required: ["fullName", "filePath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_write_remote_file",
+      description:
+        "Create or update a file directly in a GitHub repository via API commit.",
+      parameters: {
+        type: "object",
+        properties: {
+          fullName: { type: "string", description: "owner/repo" },
+          filePath: { type: "string" },
+          content: { type: "string" },
+          commitMessage: { type: "string" },
+          branch: { type: "string" },
+        },
+        required: ["fullName", "filePath", "content", "commitMessage"],
+      },
+    },
+  },
 ];
 
 function resolveWorkspacePath(workspacePath: string | null, rawPath: string): string {
@@ -280,6 +469,8 @@ export function AiPanel({
   onConsumeAttachments,
   onOpenSettings,
   onFileModified,
+  onOpenFolderPath,
+  onWorkspaceChanged,
   onNotify,
 }: AiPanelProps) {
   const initialStore = useRef(loadStoredSessions());
@@ -519,6 +710,134 @@ export function AiPanel({
         const res = await aiApi.runCommand(workspacePath, command);
         return `Exit code: ${res.exitCode}\nSTDOUT:\n${res.stdout.slice(0, 8000)}\nSTDERR:\n${res.stderr.slice(0, 4000)}`;
       }
+      if (name === "github_list_repos") {
+        const repos = await githubApi.listRepos(
+          args.query ? String(args.query) : undefined
+        );
+        return JSON.stringify(
+          repos.map((r) => ({
+            fullName: r.fullName,
+            private: r.private,
+            defaultBranch: r.defaultBranch,
+            language: r.language,
+            description: r.description,
+            cloneUrl: r.cloneUrl,
+            htmlUrl: r.htmlUrl,
+          })),
+          null,
+          2
+        ).slice(0, 20000);
+      }
+      if (name === "github_clone_repo") {
+        const cloned = await githubApi.cloneRepo({
+          repoOrUrl: String(args.repoOrUrl ?? ""),
+          targetParentDir: String(args.targetParentDir ?? workspacePath ?? "."),
+          folderName: args.folderName ? String(args.folderName) : undefined,
+        });
+        if (args.openInWorkspace && onOpenFolderPath) {
+          onOpenFolderPath(cloned);
+        }
+        onWorkspaceChanged?.();
+        return `Cloned repository into: ${cloned}`;
+      }
+      if (name === "github_create_repo") {
+        const repo = await githubApi.createRepo({
+          name: String(args.name ?? ""),
+          description: args.description ? String(args.description) : undefined,
+          private: Boolean(args.private ?? false),
+          autoInit: Boolean(args.autoInit ?? true),
+        });
+        return `Created GitHub repository ${repo.fullName} (${repo.htmlUrl})`;
+      }
+      if (name === "github_git_status") {
+        if (!workspacePath) return "No workspace folder open.";
+        const status = await gitApi.status(workspacePath);
+        return JSON.stringify(status, null, 2);
+      }
+      if (name === "github_pull") {
+        const targetRepo = String(args.repoPath ?? workspacePath ?? "");
+        if (!targetRepo) return "No repository path provided or open.";
+        const out = await githubApi.pullRepo(targetRepo);
+        onWorkspaceChanged?.();
+        return out;
+      }
+      if (name === "github_commit_and_push") {
+        const targetRepo = String(args.repoPath ?? workspacePath ?? "");
+        if (!targetRepo) return "No repository path provided or open.";
+        const msg = String(args.commitMessage ?? "Update from Velox AI");
+        if (!settings.aiAutoApproveSafeTools) {
+          const ok = await askCommandApproval(`git commit "${msg}" && git push`);
+          if (!ok) return "User denied committing & pushing to GitHub.";
+        }
+        const out = await githubApi.pushRepo({
+          repoPath: targetRepo,
+          commitMessage: msg,
+          stageAll: args.stageAll !== false,
+          branch: args.branch ? String(args.branch) : undefined,
+        });
+        onWorkspaceChanged?.();
+        return out;
+      }
+      if (name === "github_publish_workspace") {
+        if (!workspacePath) return "No workspace folder open.";
+        const repoName = String(args.repoName ?? "");
+        if (!settings.aiAutoApproveSafeTools) {
+          const ok = await askCommandApproval(
+            `Create GitHub repo "${repoName}" and push workspace`
+          );
+          if (!ok) return "User denied publishing workspace to GitHub.";
+        }
+        const created = await githubApi.publishWorkspace({
+          workspacePath,
+          repoName,
+          description: args.description ? String(args.description) : undefined,
+          private: Boolean(args.private ?? false),
+        });
+        onWorkspaceChanged?.();
+        return `Published workspace to ${created.htmlUrl}`;
+      }
+      if (name === "github_create_issue") {
+        const issue = await githubApi.createIssue({
+          fullName: String(args.fullName ?? ""),
+          title: String(args.title ?? ""),
+          body: args.body ? String(args.body) : undefined,
+        });
+        return `Created Issue #${issue.number}: ${issue.htmlUrl}`;
+      }
+      if (name === "github_create_pull_request") {
+        const pr = await githubApi.createPullRequest({
+          fullName: String(args.fullName ?? ""),
+          title: String(args.title ?? ""),
+          head: String(args.head ?? ""),
+          base: String(args.base ?? "main"),
+          body: args.body ? String(args.body) : undefined,
+        });
+        return `Created Pull Request #${pr.number}: ${pr.htmlUrl}`;
+      }
+      if (name === "github_read_remote_file") {
+        const txt = await githubApi.readRemoteFile({
+          fullName: String(args.fullName ?? ""),
+          filePath: String(args.filePath ?? ""),
+          gitRef: args.gitRef ? String(args.gitRef) : undefined,
+        });
+        return txt.slice(0, 24000);
+      }
+      if (name === "github_write_remote_file") {
+        const msg = String(args.commitMessage ?? "Update via Velox AI");
+        if (!settings.aiAutoApproveSafeTools) {
+          const ok = await askCommandApproval(
+            `Commit ${String(args.filePath)} to ${String(args.fullName)}: "${msg}"`
+          );
+          if (!ok) return "User denied committing remote file.";
+        }
+        return await githubApi.writeRemoteFile({
+          fullName: String(args.fullName ?? ""),
+          filePath: String(args.filePath ?? ""),
+          content: String(args.content ?? ""),
+          commitMessage: msg,
+          branch: args.branch ? String(args.branch) : undefined,
+        });
+      }
 
       // Route MCP tools: mcp__<serverId>__<toolName>
       if (name.startsWith("mcp__")) {
@@ -667,16 +986,26 @@ export function AiPanel({
     const activeTools =
       mode === "agent" ? [...BUILTIN_TOOLS, ...mcpTools] : [];
 
+    let ghAuth: GithubAuthStatus | null = null;
+    try {
+      ghAuth = await githubApi.authStatus();
+    } catch {
+      ghAuth = null;
+    }
+    const ghLine = ghAuth?.connected
+      ? `GitHub connected as @${ghAuth.username}. You can use github_* tools (list repos, clone, create repo, commit & push, pull, issues, PRs, remote file API).`
+      : "GitHub not signed in (user can sign in via Settings -> GitHub).";
+
     const systemPrompt =
       mode === "agent"
         ? `You are Velox AI Agent embedded inside Velox IDE. Workspace root: ${
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. Use tools to inspect files, edit code, search the project, or invoke connected MCP tools. Keep responses concise and accurate.`
+          }. ${ghLine} Use tools to inspect files, edit code, search the project, manage GitHub repositories, or invoke connected MCP tools. Keep responses concise and accurate.`
         : `You are Velox AI Assistant inside Velox IDE. Workspace root: ${
             workspacePath ?? "(none)"
-          }. Answer clearly and concisely.`;
+          }. ${ghLine} Answer clearly and concisely.`;
 
     const apiHistory: unknown[] = [
       { role: "system", content: systemPrompt },

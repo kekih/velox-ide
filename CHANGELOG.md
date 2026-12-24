@@ -4,6 +4,16 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-12-24
+
+### Added
+- **GitHub Account & Repository Manager Tab in Settings (`src-tauri/src/github.rs`, `src/components/GithubSettingsTab.tsx`, `src/components/SettingsView.tsx`):**
+  - Added a dedicated **GitHub** category in IDE Settings (`Ctrl+,`) supporting sign-in via Personal Access Token (with a 1-click GitHub token creation link) or importing an active **GitHub CLI (`gh auth token`)** session.
+  - Persistent credential storage (`~/.velox-ide/github_auth.json` / Android app data dir) with IDE Proxy integration (`ProxyScope::Updater`) and authenticated Git CLI execution via ephemeral `http.extraheader` (no raw token written to `.git/config`).
+  - Full repository management UI: browse/filter account repositories, create public/private repositories, **Clone** repositories locally (and open in workspace), **Delete** repositories, **Commit & Push / Pull** the active workspace, and **Publish Current Workspace** directly to a new GitHub repository.
+- **GitHub & Git AI Agent Tools (`src/components/AiPanel.tsx`, `src/api/tauri.ts`):**
+  - Connected **Velox AI Agent** directly to the signed-in GitHub account (`github_list_repos`, `github_clone_repo`, `github_create_repo`, `github_git_status`, `github_pull`, `github_commit_and_push`, `github_publish_workspace`, `github_create_issue`, `github_create_pull_request`, `github_read_remote_file`, `github_write_remote_file`) so the AI can clone, inspect, edit, commit, push, and manage GitHub repositories on the user's behalf.
+
 ## [0.5.2] - 2026-12-24
 
 ### Added

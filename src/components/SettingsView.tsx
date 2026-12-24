@@ -4,6 +4,7 @@ import {
   Download,
   FileJson,
   FolderTree,
+  GitBranch,
   Globe,
   Image,
   Layout,
@@ -18,6 +19,7 @@ import {
   Type,
 } from "lucide-react";
 import { lspApi, pickBackgroundImageFile, proxyApi, settingsApi } from "../api/tauri";
+import { GithubSettingsTab } from "./GithubSettingsTab";
 import {
   CUSTOM_CSS_PRESETS,
   THEME_PRESETS,
@@ -48,6 +50,7 @@ import { DEFAULT_SETTINGS, mergeSettings } from "../utils/settingsStore";
 
 interface SettingsViewProps {
   settings: VeloxSettings;
+  workspacePath?: string | null;
   updateInfo: UpdateCheckResult | null;
   checkingUpdate: boolean;
   updateProgress: UpdaterProgressEvent | null;
@@ -55,6 +58,8 @@ interface SettingsViewProps {
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
   onUpdateSettings: (next: VeloxSettings) => void;
+  onOpenWorkspace?: (path: string) => void;
+  onWorkspaceChanged?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -67,6 +72,7 @@ type SettingsCategory =
   | "terminal"
   | "ai"
   | "proxy"
+  | "github"
   | "lsp"
   | "updates"
   | "json";
@@ -145,6 +151,7 @@ const AI_PRESETS: Array<{
 
 export function SettingsView({
   settings,
+  workspacePath,
   updateInfo,
   checkingUpdate,
   updateProgress,
@@ -152,6 +159,8 @@ export function SettingsView({
   onCheckUpdates,
   onInstallUpdate,
   onUpdateSettings,
+  onOpenWorkspace,
+  onWorkspaceChanged,
   onNotify,
 }: SettingsViewProps) {
   const [category, setCategory] = useState<SettingsCategory>("appearance");
@@ -302,6 +311,7 @@ export function SettingsView({
     { id: "terminal", label: s.catTerminal, icon: <Terminal size={15} /> },
     { id: "ai", label: s.catAi, icon: <Sparkles size={15} /> },
     { id: "proxy", label: s.catProxy, icon: <Globe size={15} /> },
+    { id: "github", label: s.catGithub, icon: <GitBranch size={15} /> },
     { id: "lsp", label: s.catLsp, icon: <Cpu size={15} /> },
     { id: "updates", label: s.catUpdates, icon: <Download size={15} /> },
     { id: "json", label: s.catJson, icon: <FileJson size={15} /> },
@@ -1940,6 +1950,17 @@ export function SettingsView({
                   )}
                 </div>
               </section>
+            )}
+
+          {(q || category === "github") &&
+            matchesFilter("github", "git", "repo", "clone", "push", "pull", "token", "гитхаб", "репо") && (
+              <GithubSettingsTab
+                workspacePath={workspacePath}
+                language={settings.language}
+                onOpenWorkspace={onOpenWorkspace}
+                onWorkspaceChanged={onWorkspaceChanged}
+                onNotify={onNotify}
+              />
             )}
 
           {(q || category === "lsp") &&
