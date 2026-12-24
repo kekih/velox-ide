@@ -1169,6 +1169,7 @@ button:disabled {
 }
 
 .select-input,
+.setting-select,
 .setting-text-input,
 .setting-number-input {
   background: var(--bg-root);
@@ -1178,9 +1179,12 @@ button:disabled {
   padding: 6px 9px;
   font-size: 12.5px;
   outline: none;
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .select-input:focus,
+.setting-select:focus,
 .setting-text-input:focus,
 .setting-number-input:focus {
   border-color: var(--accent);
@@ -1254,8 +1258,15 @@ button:disabled {
 
 .lsp-server-fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+.lsp-server-fields > *,
+.lsp-server-fields .setting-text-input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .lsp-active-box {
@@ -3442,8 +3453,42 @@ button:disabled {
     max-width: 340px;
   }
 
+  .settings-topbar {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .settings-path-hint {
+    word-break: break-all;
+  }
+
+  .settings-topbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .settings-search-box {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .settings-search-box input {
+    width: 100%;
+    min-width: 0;
+  }
+
   .settings-body {
     flex-direction: column;
+  }
+
+  .settings-content {
+    padding: 14px 12px 36px;
+    overflow-x: hidden;
+  }
+
+  .settings-section-head {
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   .settings-nav,
@@ -3468,10 +3513,43 @@ button:disabled {
     gap: 10px;
   }
 
+  .setting-row > div,
+  .setting-stack {
+    width: 100%;
+    min-width: 0;
+  }
+
   .setting-text-input,
-  .select-input {
+  .select-input,
+  .setting-select {
+    min-width: 0;
     max-width: 100%;
     width: 100%;
+    box-sizing: border-box;
+  }
+
+  .lsp-server-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .github-profile-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .github-repos-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .github-repo-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .github-repo-actions {
+    justify-content: flex-end;
+    width: 100%;
+    flex-wrap: wrap;
   }
 
   .status-right .status-item:nth-child(2),
@@ -5259,16 +5337,19 @@ button,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
+  overflow: hidden;
 }
 
 .github-repo-info {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 200px;
+  overflow: hidden;
 }
 
 .github-repo-title-row {
@@ -5277,6 +5358,14 @@ button,
   gap: 6px;
   flex-wrap: wrap;
   font-size: 13px;
+  min-width: 0;
+}
+
+.github-repo-title-row strong {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .github-vis-pill,

@@ -4,6 +4,14 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-24
+
+### Fixed
+- **Mobile Settings Responsive Layout (`LSP`, `GitHub`, `Linux`, `Velox Web`) ([styles.css](src/styles.css)):**
+  - Fixed `.lsp-server-fields` and `.setting-text-input` horizontal overflow inside LSP cards on narrow phone screens by resetting `min-width: 0`, forcing `minmax(0, 1fr)` / single-column stacking below `820px`, and bounding inputs with `box-sizing: border-box`.
+  - Fixed `.github-repo-card` title overlap with action buttons (`Clone` / `Open` / `Delete`) by enabling `overflow-wrap: anywhere`, `overflow: hidden` on `.github-repo-info`, and clean vertical stacking of card info + action bar on mobile screens.
+  - Styled `.setting-select` consistently with `.select-input` and made `.settings-topbar`, `.settings-search-box`, `.setting-stack`, and `.github-repos-toolbar` wrap cleanly without horizontal clipping on phones.
+
 ## [0.6.1] - 2026-12-24
 
 ### Fixed
