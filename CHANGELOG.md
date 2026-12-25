@@ -4,6 +4,19 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.6] - 2026-12-25
+
+### Added
+- **AI Agent "Autonomy" Mode ("Автономия") ([AiPanel.tsx](src/components/AiPanel.tsx), [i18n.ts](src/utils/i18n.ts), [styles.css](src/styles.css)):**
+  - Added a dedicated **Autonomy** (`Автономия`) mode next to **Agent** (`Агент`) and **Ask** (`Чат`) with an automatic end-to-end self-verify, test, and error-fix loop (up to 120 turns per run, auto-execution without blocking command prompts, and up to 5 automatic `[AUTONOMY SELF-CHECK]` verification rounds whenever code is edited before running passing tests/builds).
+  - Displays a live step/edits/checks status banner while running and marks verified responses with an `Autonomously Verified` (`Проверено автономно`) badge.
+
+### Fixed
+- **Mobile GitHub Repository Cards Vertically Stretched & Horizontal Overflow ([styles.css](src/styles.css)):**
+  - Reset `.github-repo-info` flex basis inside `@media (max-width: 820px)` (`flex: 0 0 auto; width: 100%;`) so changing `.github-repo-card` to `flex-direction: column` no longer stretches each repository card with ~200px of empty vertical space above action buttons, and clamped long descriptions (`-webkit-line-clamp: 2`) to eliminate horizontal overflow in Settings.
+- **Mobile Code Editor Text Overlapping Line Numbers (`Screenshot` fix) ([styles.css](src/styles.css)):**
+  - Made `.codemirror-host .cm-gutters` and `.cm-activeLineGutter` sticky and opaque under `.ide-shell.is-mobile` (`z-index: 6`, `background: var(--bg-panel)`) and scoped horizontal scrolling strictly inside `.cm-scroller` (`overscroll-behavior-x: contain`) so long lines / wallpaper themes never bleed text underneath line numbers on Android.
+
 ## [0.6.5] - 2026-12-25
 
 ### Added

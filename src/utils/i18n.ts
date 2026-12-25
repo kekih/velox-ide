@@ -63,6 +63,7 @@ export interface IdeStrings {
   aiClearChat: string;
   aiSettings: string;
   aiAgentMode: string;
+  aiAutonomyMode: string;
   aiAskMode: string;
   aiNoModel: string;
   aiEmptyDesc: string;
@@ -74,6 +75,7 @@ export interface IdeStrings {
   aiAddFile: string;
   aiAddProblems: string;
   aiPlaceholderAgent: string;
+  aiPlaceholderAutonomy: string;
   aiPlaceholderAsk: string;
 
   // MCP Panel
@@ -250,6 +252,7 @@ const EN_STRINGS: IdeStrings = {
   aiClearChat: "Clear Chat",
   aiSettings: "AI & MCP Settings",
   aiAgentMode: "Agent",
+  aiAutonomyMode: "Autonomy",
   aiAskMode: "Ask",
   aiNoModel: "No model",
   aiEmptyDesc: "Ask questions, generate or edit code across your project, run commands, and call connected MCP tools.",
@@ -261,6 +264,7 @@ const EN_STRINGS: IdeStrings = {
   aiAddFile: "+ File",
   aiAddProblems: "+ Problems",
   aiPlaceholderAgent: "Ask Velox Agent to build, edit, or debug...",
+  aiPlaceholderAutonomy: "Set a goal — Velox Autonomy will code, test, fix errors, and verify until it passes...",
   aiPlaceholderAsk: "Ask a question...",
 
   mcpAddServer: "Add MCP Server",
@@ -430,6 +434,7 @@ const RU_STRINGS: IdeStrings = {
   aiClearChat: "Очистить чат",
   aiSettings: "Настройки ИИ и MCP",
   aiAgentMode: "Агент",
+  aiAutonomyMode: "Автономия",
   aiAskMode: "Чат",
   aiNoModel: "Модель не задана",
   aiEmptyDesc: "Задавайте вопросы, создавайте и правьте код по всему проекту, запускайте команды и MCP-инструменты.",
@@ -441,6 +446,7 @@ const RU_STRINGS: IdeStrings = {
   aiAddFile: "+ Файл",
   aiAddProblems: "+ Ошибки",
   aiPlaceholderAgent: "Попросите ИИ-агента написать, изменить или исправить код...",
+  aiPlaceholderAutonomy: "Поставьте задачу — в режиме Автономии ИИ сам проверит, протестит и исправит ошибки до результата...",
   aiPlaceholderAsk: "Задайте вопрос...",
 
   mcpAddServer: "Добавить MCP-сервер",

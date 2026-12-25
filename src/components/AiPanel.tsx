@@ -13,12 +13,14 @@ import {
   Plus,
   Send,
   Settings,
+  ShieldCheck,
   Sparkles,
   Square,
   Terminal,
   Trash2,
   Wrench,
   X,
+  Zap,
 } from "lucide-react";
 import { aiApi, fsApi, gitApi, githubApi, javaApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
@@ -116,10 +118,12 @@ function splitInlineThinkTags(rawText: string): {
   };
 }
 
+type AiChatMode = "agent" | "autonomy" | "ask";
+
 interface AiChatSession {
   id: string;
   title: string;
-  mode: "agent" | "ask";
+  mode: AiChatMode;
   updatedAt: number;
   messages: ChatMessage[];
 }
@@ -127,7 +131,7 @@ interface AiChatSession {
 const AI_SESSIONS_STORAGE_KEY = "velox.aiChatSessions.v1";
 const AI_ACTIVE_CHAT_STORAGE_KEY = "velox.aiActiveChatId.v1";
 
-function createEmptySession(mode: "agent" | "ask" = "agent"): AiChatSession {
+function createEmptySession(mode: AiChatMode = "agent"): AiChatSession {
   return {
     id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: "",
@@ -641,7 +645,7 @@ export function AiPanel({
     });
   };
 
-  const setMode = (nextMode: "agent" | "ask") => {
+  const setMode = (nextMode: AiChatMode) => {
     setSessions((prev) =>
       prev.map((sess) =>
         sess.id === activeChatId ? { ...sess, mode: nextMode } : sess
@@ -655,6 +659,13 @@ export function AiPanel({
   >([]);
   const [running, setRunning] = useState(false);
   const [canContinue, setCanContinue] = useState(false);
+  const [autonomyStats, setAutonomyStats] = useState<{
+    turn: number;
+    maxTurns: number;
+    editsCount: number;
+    checksRun: number;
+    verifyRounds: number;
+  } | null>(null);
   const [statusIndex, setStatusIndex] = useState(() =>
     Math.floor(Math.random() * FUN_STATUS_PHRASES_RU.length)
   );
@@ -666,7 +677,11 @@ export function AiPanel({
   activeChatIdRef.current = activeChatId;
   const activeRequestIdRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
-  const continueHistoryRef = useRef<{ chatId: string; history: unknown[] } | null>(null);
+  const continueHistoryRef = useRef<{
+    chatId: string;
+    history: unknown[];
+    mode: AiChatMode;
+  } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -781,7 +796,8 @@ export function AiPanel({
 
   const executeTool = async (
     name: string,
-    rawArgs: string
+    rawArgs: string,
+    runMode: AiChatMode
   ): Promise<string> => {
     let args: Record<string, unknown> = {};
     try {
@@ -845,9 +861,11 @@ export function AiPanel({
       }
       if (name === "run_command") {
         const command = String(args.command ?? "");
-        const ok = await askCommandApproval(command);
-        if (!ok) {
-          return "User denied running this command.";
+        if (runMode !== "autonomy") {
+          const ok = await askCommandApproval(command);
+          if (!ok) {
+            return "User denied running this command.";
+          }
         }
         const res = await aiApi.runCommand(workspacePath, command);
         return `Exit code: ${res.exitCode}\nSTDOUT:\n${res.stdout.slice(0, 8000)}\nSTDERR:\n${res.stderr.slice(0, 4000)}`;
@@ -953,7 +971,7 @@ export function AiPanel({
       if (name === "github_publish_workspace") {
         if (!workspacePath) return "No workspace folder open.";
         const repoName = String(args.repoName ?? "");
-        if (!settings.aiAutoApproveSafeTools) {
+        if (runMode !== "autonomy" && !settings.aiAutoApproveSafeTools) {
           const ok = await askCommandApproval(
             `Create GitHub repo "${repoName}" and push workspace`
           );
@@ -996,7 +1014,7 @@ export function AiPanel({
       }
       if (name === "github_write_remote_file") {
         const msg = String(args.commitMessage ?? "Update via Velox AI");
-        if (!settings.aiAutoApproveSafeTools) {
+        if (runMode !== "autonomy" && !settings.aiAutoApproveSafeTools) {
           const ok = await askCommandApproval(
             `Commit ${String(args.filePath)} to ${String(args.fullName)}: "${msg}"`
           );
@@ -1017,7 +1035,7 @@ export function AiPanel({
       }
       if (name === "linux_exec") {
         const cmd = String(args.command ?? "");
-        if (!settings.aiAutoApproveSafeTools) {
+        if (runMode !== "autonomy" && !settings.aiAutoApproveSafeTools) {
           const ok = await askCommandApproval(`[Linux Container] ${cmd}`);
           if (!ok) return "User denied running Linux container command.";
         }
@@ -1188,7 +1206,7 @@ export function AiPanel({
     });
   };
 
-  const buildActiveTools = () => {
+  const buildActiveTools = (runMode: AiChatMode = mode) => {
     const mcpTools = connectedMcpServers.flatMap((srv) =>
       srv.tools.map((t) => ({
         type: "function",
@@ -1202,19 +1220,38 @@ export function AiPanel({
     const builtin = jarDecompileSupported
       ? BUILTIN_TOOLS
       : BUILTIN_TOOLS.filter((t) => t.function.name !== "decompile_jar");
-    return mode === "agent" ? [...builtin, ...mcpTools] : [];
+    return runMode === "agent" || runMode === "autonomy"
+      ? [...builtin, ...mcpTools]
+      : [];
   };
 
   const runAgentTurns = async (
     targetChatId: string,
     apiHistory: unknown[],
-    activeTools: unknown[]
+    activeTools: unknown[],
+    runMode: AiChatMode
   ) => {
-    const MAX_TURNS = 40;
+    const MAX_TURNS = runMode === "autonomy" ? 120 : 40;
+    let editsCount = 0;
+    let checksRun = 0;
+    let editsSinceLastCheck = 0;
+    let verifyRounds = 0;
+    let usedAnyTool = false;
+
     try {
       let hitLimit = false;
       for (let turn = 0; turn < MAX_TURNS; turn++) {
         if (cancelledRef.current) break;
+
+        if (runMode === "autonomy") {
+          setAutonomyStats({
+            turn: turn + 1,
+            maxTurns: MAX_TURNS,
+            editsCount,
+            checksRun,
+            verifyRounds,
+          });
+        }
 
         // Bound very old tool outputs so context window does not blow up mid-task
         const trimmedHistory = apiHistory.map((item, idx) => {
@@ -1263,7 +1300,10 @@ export function AiPanel({
         if (lastErr) throw lastErr;
         if (!result || cancelledRef.current) break;
 
-        if (result.toolCalls.length === 0 || mode !== "agent") {
+        if (
+          result.toolCalls.length === 0 ||
+          (runMode !== "agent" && runMode !== "autonomy")
+        ) {
           // If output got cut off by max tokens, automatically ask the model to continue
           if (
             (result.finishReason === "length" ||
@@ -1278,6 +1318,49 @@ export function AiPanel({
             });
             continue;
           }
+
+          // Autonomous Self-Check / Test / Fix Loop
+          if (runMode === "autonomy" && turn < MAX_TURNS - 2) {
+            const hasVerifiedTag = result.text.includes("[VERIFIED]");
+            const needsCheck =
+              editsSinceLastCheck > 0 ||
+              (usedAnyTool && checksRun === 0) ||
+              (!hasVerifiedTag && verifyRounds < 3 && (usedAnyTool || Boolean(workspacePath)));
+
+            if (needsCheck && verifyRounds < 5) {
+              verifyRounds += 1;
+              setAutonomyStats({
+                turn: turn + 1,
+                maxTurns: MAX_TURNS,
+                editsCount,
+                checksRun,
+                verifyRounds,
+              });
+              setMessagesForChat(targetChatId, (prev) => [
+                ...prev,
+                {
+                  id: `autonomy-check-${Date.now()}-${verifyRounds}`,
+                  role: "tool",
+                  toolName: "autonomy_verify",
+                  content:
+                    settings.language === "ru"
+                      ? `Автономная проверка #${verifyRounds}: запускаю проверку кода, сборки и тестов; при ошибках исправлю автоматически.`
+                      : `Autonomy verification round #${verifyRounds}: checking modified files, running build/tests, and fixing any failures.`,
+                },
+              ]);
+              apiHistory.push({ role: "assistant", content: result.text });
+              apiHistory.push({
+                role: "user",
+                content:
+                  `[AUTONOMY SELF-CHECK #${verifyRounds}] Do not stop until thoroughly verified:\n` +
+                  `1. Inspect any modified or created files if unsure.\n` +
+                  `2. Run real build / typecheck / linter / test suite commands using tools (run_command or linux_exec) and inspect ALL output.\n` +
+                  `3. If anything fails or shows errors, fix the issues immediately and re-run tests until clean pass.\n` +
+                  `4. Once every check passes cleanly, write your final concise summary ending with exact marker [VERIFIED].`,
+              });
+              continue;
+            }
+          }
           break;
         }
 
@@ -1289,6 +1372,23 @@ export function AiPanel({
 
         for (const tc of result.toolCalls) {
           if (cancelledRef.current) break;
+          usedAnyTool = true;
+          if (
+            tc.function.name === "write_file" ||
+            tc.function.name === "edit_file" ||
+            tc.function.name === "move_entry" ||
+            tc.function.name === "create_directory"
+          ) {
+            editsCount += 1;
+            editsSinceLastCheck += 1;
+          } else if (
+            tc.function.name === "run_command" ||
+            tc.function.name === "linux_exec"
+          ) {
+            checksRun += 1;
+            editsSinceLastCheck = 0;
+          }
+
           const toolUiId = `t-${Date.now()}-${tc.id}`;
           setMessagesForChat(targetChatId, (prev) => [
             ...prev,
@@ -1302,7 +1402,8 @@ export function AiPanel({
 
           const toolOutput = await executeTool(
             tc.function.name,
-            tc.function.arguments
+            tc.function.arguments,
+            runMode
           );
 
           setMessagesForChat(targetChatId, (prev) =>
@@ -1329,7 +1430,11 @@ export function AiPanel({
       }
 
       if (hitLimit && !cancelledRef.current) {
-        continueHistoryRef.current = { chatId: targetChatId, history: apiHistory };
+        continueHistoryRef.current = {
+          chatId: targetChatId,
+          history: apiHistory,
+          mode: runMode,
+        };
         setCanContinue(true);
         setMessagesForChat(targetChatId, (prev) => [
           ...prev,
@@ -1338,8 +1443,8 @@ export function AiPanel({
             role: "assistant",
             content:
               settings.language === "ru"
-                ? "Достигнут лимит 40 шагов за один запуск. Нажмите «Продолжить задачу», чтобы агент продолжил с того же места."
-                : "Reached the 40-step turn cap for one run. Click Continue Task to resume right where it left off.",
+                ? `Достигнут лимит ${MAX_TURNS} шагов за один запуск. Нажмите «Продолжить задачу», чтобы агент продолжил с того же места.`
+                : `Reached the ${MAX_TURNS}-step turn cap for one run. Click Continue Task to resume right where it left off.`,
           },
         ]);
       } else {
@@ -1356,6 +1461,7 @@ export function AiPanel({
         },
       ]);
     } finally {
+      setAutonomyStats(null);
       setRunning(false);
     }
   };
@@ -1368,9 +1474,14 @@ export function AiPanel({
     cancelledRef.current = false;
     saved.history.push({
       role: "user",
-      content: "Continue completing the task from where you left off.",
+      content: "Continue completing, testing, and verifying the task until all checks pass.",
     });
-    await runAgentTurns(saved.chatId, saved.history, buildActiveTools());
+    await runAgentTurns(
+      saved.chatId,
+      saved.history,
+      buildActiveTools(saved.mode),
+      saved.mode
+    );
   };
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -1406,7 +1517,7 @@ export function AiPanel({
     setRunning(true);
     cancelledRef.current = false;
 
-    const activeTools = buildActiveTools();
+    const activeTools = buildActiveTools(mode);
 
     let ghAuth: GithubAuthStatus | null = null;
     try {
@@ -1419,7 +1530,19 @@ export function AiPanel({
       : "GitHub not signed in (user can sign in via Settings -> GitHub).";
 
     const systemPrompt =
-      mode === "agent"
+      mode === "autonomy"
+        ? `You are Velox AUTONOMY Agent embedded inside Velox IDE (Full Self-Verify, Fix & Test Loop). Current IDE Mode: ${
+            settings.ideMode
+          } (can switch via set_ide_mode to standard | idea | pycharm | android). Workspace root: ${
+            workspacePath ?? "(none)"
+          }. Active file: ${
+            activeTab?.kind === "file" ? activeTab.path : "(none)"
+          }. ${ghLine}
+RULES FOR AUTONOMY MODE:
+- You operate autonomously end-to-end: inspect codebase, implement all required changes, run builds/typechecks/linters/tests via \`run_command\` (or \`linux_exec\` inside Android Linux container when on Android), read ALL errors/logs, fix every failure, and re-run checks until everything passes cleanly with zero errors.
+- Never stop halfway or ask the user to run tests for you. Keep iterating until verified.
+- Only when you have verified everything passes, conclude with a clear concise summary ending with [VERIFIED].`
+        : mode === "agent"
         ? `You are Velox AI Agent embedded inside Velox IDE. Current IDE Mode: ${
             settings.ideMode
           } (can switch via set_ide_mode to standard | idea | pycharm | android). Workspace root: ${
@@ -1442,7 +1565,7 @@ export function AiPanel({
       { role: "user", content: fullUserText },
     ];
 
-    await runAgentTurns(targetChatId, apiHistory, activeTools);
+    await runAgentTurns(targetChatId, apiHistory, activeTools, mode);
   };
 
   const stopGeneration = () => {
@@ -1601,6 +1724,18 @@ export function AiPanel({
             {s.aiAgentMode}
           </button>
           <button
+            className={`ai-mode-btn autonomy ${mode === "autonomy" ? "active" : ""}`}
+            onClick={() => setMode("autonomy")}
+            title={
+              settings.language === "ru"
+                ? "Полная автономия: сам кодит, тестит, чинит ошибки и проверяет до результата"
+                : "Full Autonomy: edits, runs tests, fixes failures, and verifies automatically"
+            }
+          >
+            <Zap size={11} />
+            <span>{s.aiAutonomyMode}</span>
+          </button>
+          <button
             className={`ai-mode-btn ${mode === "ask" ? "active" : ""}`}
             onClick={() => setMode("ask")}
           >
@@ -1611,6 +1746,21 @@ export function AiPanel({
           {settings.aiModel || s.aiNoModel} · MCP: {totalMcpTools}
         </span>
       </div>
+
+      {mode === "autonomy" && (
+        <div className="ai-autonomy-banner">
+          <ShieldCheck size={12} color="#34d399" />
+          <span>
+            {autonomyStats
+              ? settings.language === "ru"
+                ? `Автономия · Шаг ${autonomyStats.turn}/${autonomyStats.maxTurns} · Правок: ${autonomyStats.editsCount} · Проверок: ${autonomyStats.checksRun}`
+                : `Autonomy · Step ${autonomyStats.turn}/${autonomyStats.maxTurns} · Edits: ${autonomyStats.editsCount} · Checks: ${autonomyStats.checksRun}`
+              : settings.language === "ru"
+              ? "Автономия: авто-запуск команд, тесты и фиксы до результата"
+              : "Autonomy active: self-testing, fixing & verifying until pass"}
+          </span>
+        </div>
+      )}
 
       <div className="ai-messages-scroll">
         {messages.length === 0 ? (
@@ -1673,13 +1823,20 @@ export function AiPanel({
               m.role === "assistant"
                 ? splitInlineThinkTags(m.content || "")
                 : { extractedThinking: "", visibleContent: m.content || "" };
+            const isAutonomyVerified =
+              m.role === "assistant" && visibleContent.includes("[VERIFIED]");
+            const cleanVisibleContent = isAutonomyVerified
+              ? visibleContent.replace(/\[VERIFIED\]/g, "").trim()
+              : visibleContent;
             const combinedThinking = [m.reasoning?.trim(), extractedThinking]
               .filter(Boolean)
               .join("\n\n");
             const isThinkingExpanded =
               expandedThinking[m.id] !== undefined
                 ? expandedThinking[m.id]
-                : Boolean(running && isLast && combinedThinking && !visibleContent);
+                : Boolean(
+                    running && isLast && combinedThinking && !cleanVisibleContent
+                  );
 
             return (
               <div key={m.id} className={`ai-msg ai-msg-${m.role}`}>
@@ -1742,8 +1899,20 @@ export function AiPanel({
                     </div>
                   )}
 
-                  {visibleContent ? (
-                    <div className="ai-msg-text">{visibleContent}</div>
+                  {cleanVisibleContent ? (
+                    <div className="ai-msg-text">
+                      {cleanVisibleContent}
+                      {isAutonomyVerified && (
+                        <div className="ai-verified-pill">
+                          <ShieldCheck size={12} />
+                          <span>
+                            {settings.language === "ru"
+                              ? "Проверено автономно"
+                              : "Autonomously Verified"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   ) : m.role === "assistant" && running && isLast ? (
                     <div key={activePhrase} className="ai-fun-typing-line">
                       <span className="ai-fun-dots">
@@ -1851,7 +2020,11 @@ export function AiPanel({
             className="ai-textarea"
             rows={3}
             placeholder={
-              mode === "agent" ? s.aiPlaceholderAgent : s.aiPlaceholderAsk
+              mode === "autonomy"
+                ? s.aiPlaceholderAutonomy
+                : mode === "agent"
+                ? s.aiPlaceholderAgent
+                : s.aiPlaceholderAsk
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
