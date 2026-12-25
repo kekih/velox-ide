@@ -381,6 +381,18 @@ export const collabApi = {
     invoke<void>("collab_send_presence", { payload }),
   sendChat: (text: string, mentions: string[], fileTags: string[]) =>
     invoke<void>("collab_send_chat", { text, mentions, fileTags }),
+  createFile: (relPath: string) =>
+    invoke<void>("collab_create_file", { relPath }),
+  createDir: (relPath: string) =>
+    invoke<void>("collab_create_dir", { relPath }),
+  renameEntry: (oldRelPath: string, newRelPath: string) =>
+    invoke<void>("collab_rename_entry", { oldRelPath, newRelPath }),
+  moveEntry: (sourceRelPath: string, targetRelDir: string) =>
+    invoke<void>("collab_move_entry", { sourceRelPath, targetRelDir }),
+  deleteEntry: (relPath: string) =>
+    invoke<void>("collab_delete_entry", { relPath }),
+  refreshWorkspace: () =>
+    invoke<void>("collab_refresh_workspace"),
 };
 
 export const browserApi = {

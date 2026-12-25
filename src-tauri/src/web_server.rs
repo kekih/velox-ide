@@ -1059,6 +1059,55 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             )
             .await,
         ),
+        "collab_create_file" => to_json(
+            collab::collab_create_file(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "relPath")?,
+            )
+            .await,
+        ),
+        "collab_create_dir" => to_json(
+            collab::collab_create_dir(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "relPath")?,
+            )
+            .await,
+        ),
+        "collab_rename_entry" => to_json(
+            collab::collab_rename_entry(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "oldRelPath")?,
+                s_req(&args, "newRelPath")?,
+            )
+            .await,
+        ),
+        "collab_move_entry" => to_json(
+            collab::collab_move_entry(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "sourceRelPath")?,
+                s_req(&args, "targetRelDir")?,
+            )
+            .await,
+        ),
+        "collab_delete_entry" => to_json(
+            collab::collab_delete_entry(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "relPath")?,
+            )
+            .await,
+        ),
+        "collab_refresh_workspace" => to_json(
+            collab::collab_refresh_workspace(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+            )
+            .await,
+        ),
 
         // Updater & Web Server info
         "updater_current_version" => Ok(json!(updater::updater_current_version())),

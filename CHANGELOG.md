@@ -4,6 +4,17 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.4] - 2026-12-25
+
+### Fixed
+- **File Creation, Renaming & Deletion on Phones and PC (`FileTree`) ([FileTree.tsx](src/components/FileTree.tsx), [styles.css](src/styles.css)):**
+  - Replaced browser `window.prompt()` and `window.confirm()` dialogs (which showed the native white `"Сообщение с tauri.localhost:"` popup on PC and silently failed on Android WebView) with built-in dark inline input rows inside the Explorer tree (`Enter`/`✓` & `Escape`/`✕`) and a themed delete confirmation modal.
+
+### Added
+- **Unified Shared Collaboration Workspace for Desktop & Mobile ([collab.rs](src-tauri/src/collab.rs), [FileTree.tsx](src/components/FileTree.tsx), [CollabPanel.tsx](src/components/CollabPanel.tsx), [App.tsx](src/App.tsx)):**
+  - Synchronized full project structure (`allowedFiles` + `allowedDirs`, including empty folders) to all connected Collaboration guests on PC and Android phones so the Explorer automatically displays the host's shared workspace without needing a matching local folder.
+  - Added real-time shared workspace operations for guests and hosts (`collab_create_file`, `collab_create_dir`, `collab_rename_entry`, `collab_move_entry`, `collab_delete_entry`, `collab_refresh_workspace`) with `collab-fs-event` tab syncing and Quick Open (`Ctrl+P`) support over the shared workspace.
+
 ## [0.6.3] - 2026-12-25
 
 ### Fixed

@@ -56,8 +56,9 @@ fn sanitize_rel_path(raw: &str) -> Option<String> {
     Some(clean)
 }
 
-fn list_project_rel_files(workspace: &Path) -> Vec<String> {
+fn list_project_rel_entries(workspace: &Path) -> (Vec<String>, Vec<String>) {
     let mut files = Vec::new();
+    let mut dirs = Vec::new();
     let mut walker = WalkBuilder::new(workspace);
     walker
         .hidden(false)
@@ -70,20 +71,39 @@ fn list_project_rel_files(workspace: &Path) -> Vec<String> {
             )
         });
     for dent in walker.build().flatten() {
-        if dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            if let Ok(rel) = dent.path().strip_prefix(workspace) {
-                let s = rel.to_string_lossy().replace('\\', "/");
-                if !s.is_empty() {
-                    files.push(s);
-                }
-            }
-            if files.len() >= 1500 {
-                break;
-            }
+        let Ok(rel) = dent.path().strip_prefix(workspace) else {
+            continue;
+        };
+        let s = rel.to_string_lossy().replace('\\', "/");
+        if s.is_empty() {
+            continue;
+        }
+        let is_file = dent.file_type().map(|t| t.is_file()).unwrap_or(false);
+        let is_dir = dent.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if is_file && files.len() < 1500 {
+            files.push(s);
+        } else if is_dir && dirs.len() < 800 {
+            dirs.push(s);
         }
     }
     files.sort();
-    files
+    dirs.sort();
+    (files, dirs)
+}
+
+fn copy_dir_recursive_collab(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive_collab(&entry.path(), &dst_path)?;
+        } else {
+            fs::copy(entry.path(), dst_path)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -125,6 +145,8 @@ pub struct CollabSnapshot {
     pub access_mode: String,
     pub allowed_paths: Vec<String>,
     pub allowed_files: Vec<String>,
+    #[serde(default)]
+    pub allowed_dirs: Vec<String>,
     pub participants: Vec<CollabParticipant>,
     pub chat: Vec<CollabChatMessage>,
 }
@@ -143,6 +165,7 @@ impl Default for CollabSnapshot {
             access_mode: "all".to_string(),
             allowed_paths: Vec::new(),
             allowed_files: Vec::new(),
+            allowed_dirs: Vec::new(),
             participants: Vec::new(),
             chat: Vec::new(),
         }
@@ -217,18 +240,38 @@ impl RoomInner {
         })
     }
 
-    fn allowed_files_for(&self, member_id: &str) -> Vec<String> {
-        let all_files = list_project_rel_files(&self.workspace);
+    fn allowed_entries_for(&self, member_id: &str) -> (Vec<String>, Vec<String>) {
+        let (all_files, all_dirs) = list_project_rel_entries(&self.workspace);
         if member_id == "host" {
-            return all_files;
+            return (all_files, all_dirs);
         }
-        all_files
+        let allowed_files: Vec<String> = all_files
             .into_iter()
             .filter(|rel| self.is_path_allowed_for(member_id, rel))
-            .collect()
+            .collect();
+        let mut dir_set: std::collections::BTreeSet<String> = all_dirs
+            .into_iter()
+            .filter(|d| self.is_path_allowed_for(member_id, d))
+            .collect();
+        for f in &allowed_files {
+            let mut cur = f.as_str();
+            while let Some(idx) = cur.rfind('/') {
+                let parent = &cur[..idx];
+                if !parent.is_empty() {
+                    dir_set.insert(parent.to_string());
+                }
+                cur = parent;
+            }
+        }
+        (allowed_files, dir_set.into_iter().collect())
+    }
+
+    fn allowed_files_for(&self, member_id: &str) -> Vec<String> {
+        self.allowed_entries_for(member_id).0
     }
 
     fn host_snapshot(&self, join_url: &str, host_name: &str) -> CollabSnapshot {
+        let (allowed_files, allowed_dirs) = list_project_rel_entries(&self.workspace);
         CollabSnapshot {
             active: true,
             mode: "host".to_string(),
@@ -240,7 +283,8 @@ impl RoomInner {
             token: self.token.clone(),
             access_mode: self.access_mode.clone(),
             allowed_paths: self.allowed_paths.clone(),
-            allowed_files: list_project_rel_files(&self.workspace),
+            allowed_files,
+            allowed_dirs,
             participants: self.participants.clone(),
             chat: self.chat.clone(),
         }
@@ -248,18 +292,193 @@ impl RoomInner {
 
     fn push_state_to_clients(&self) {
         for (cid, tx) in &self.clients {
-            let allowed = self.allowed_files_for(cid);
+            let (allowed_files, allowed_dirs) = self.allowed_entries_for(cid);
             let (mode, paths, _) = self.effective_acl_for(cid);
             let payload = json!({
                 "type": "state_sync",
                 "accessMode": mode,
                 "allowedPaths": paths,
                 "participants": self.participants,
-                "allowedFiles": allowed,
+                "allowedFiles": allowed_files,
+                "allowedDirs": allowed_dirs,
             })
             .to_string();
             let _ = tx.send(Message::Text(payload.into()));
         }
+    }
+}
+
+fn execute_room_fs_op(
+    room: &mut RoomInner,
+    actor_id: &str,
+    op_kind: &str,
+    arg1: &str,
+    arg2: &str,
+) -> Result<Option<Value>, String> {
+    let (_, _, can_edit) = room.effective_acl_for(actor_id);
+    if !can_edit {
+        return Err("Read-only permission: editing workspace files is disabled for you.".to_string());
+    }
+
+    match op_kind {
+        "create_file" => {
+            let rel = sanitize_rel_path(arg1).ok_or_else(|| "Invalid file path".to_string())?;
+            if !room.is_path_allowed_for(actor_id, &rel) {
+                return Err(format!("No permission to create file: {rel}"));
+            }
+            let target = room.workspace.join(&rel);
+            if target.exists() {
+                return Err(format!("File already exists: {rel}"));
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed creating dirs: {e}"))?;
+            }
+            fs::File::create(&target).map_err(|e| format!("Failed creating file: {e}"))?;
+            room.open_docs.insert(rel.clone(), String::new());
+            room.push_state_to_clients();
+            Ok(Some(json!({
+                "type": "fs_event",
+                "kind": "created",
+                "relPath": rel,
+                "isDir": false,
+            })))
+        }
+        "create_dir" => {
+            let rel = sanitize_rel_path(arg1).ok_or_else(|| "Invalid folder path".to_string())?;
+            if !room.is_path_allowed_for(actor_id, &rel) {
+                return Err(format!("No permission to create folder: {rel}"));
+            }
+            let target = room.workspace.join(&rel);
+            if target.exists() {
+                return Err(format!("Folder already exists: {rel}"));
+            }
+            fs::create_dir_all(&target).map_err(|e| format!("Failed creating folder: {e}"))?;
+            room.push_state_to_clients();
+            Ok(Some(json!({
+                "type": "fs_event",
+                "kind": "created",
+                "relPath": rel,
+                "isDir": true,
+            })))
+        }
+        "rename" => {
+            let old_rel = sanitize_rel_path(arg1).ok_or_else(|| "Invalid source path".to_string())?;
+            let new_rel = sanitize_rel_path(arg2).ok_or_else(|| "Invalid target path".to_string())?;
+            if !room.is_path_allowed_for(actor_id, &old_rel)
+                || !room.is_path_allowed_for(actor_id, &new_rel)
+            {
+                return Err("No permission to rename this path.".to_string());
+            }
+            let from = room.workspace.join(&old_rel);
+            let to = room.workspace.join(&new_rel);
+            if !from.exists() {
+                return Err(format!("Source path does not exist: {old_rel}"));
+            }
+            if to.exists() {
+                return Err(format!("Destination already exists: {new_rel}"));
+            }
+            fs::rename(&from, &to).map_err(|e| format!("Failed renaming: {e}"))?;
+            if let Some(doc) = room.open_docs.remove(&old_rel) {
+                room.open_docs.insert(new_rel.clone(), doc);
+            }
+            if let Some(rev) = room.doc_revs.remove(&old_rel) {
+                room.doc_revs.insert(new_rel.clone(), rev);
+            }
+            room.push_state_to_clients();
+            Ok(Some(json!({
+                "type": "fs_event",
+                "kind": "renamed",
+                "oldRelPath": old_rel,
+                "newRelPath": new_rel,
+            })))
+        }
+        "move" => {
+            let src_rel = sanitize_rel_path(arg1).ok_or_else(|| "Invalid source path".to_string())?;
+            let dst_dir_rel = arg2.replace('\\', "/").trim().trim_matches('/').to_string();
+            if dst_dir_rel.contains("..") {
+                return Err("Invalid target directory".to_string());
+            }
+            if !room.is_path_allowed_for(actor_id, &src_rel) {
+                return Err("No permission to move this item.".to_string());
+            }
+            let from = room.workspace.join(&src_rel);
+            if !from.exists() {
+                return Err(format!("Source path does not exist: {src_rel}"));
+            }
+            let file_name = from
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| "Invalid source filename".to_string())?;
+            let new_rel = if dst_dir_rel.is_empty() {
+                file_name.clone()
+            } else {
+                format!("{dst_dir_rel}/{file_name}")
+            };
+            if !room.is_path_allowed_for(actor_id, &new_rel) {
+                return Err("No permission to move to target folder.".to_string());
+            }
+            let dest_dir = if dst_dir_rel.is_empty() {
+                room.workspace.clone()
+            } else {
+                room.workspace.join(&dst_dir_rel)
+            };
+            if !dest_dir.exists() {
+                fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed creating dest dir: {e}"))?;
+            }
+            let to = dest_dir.join(&file_name);
+            if to.exists() {
+                return Err(format!("Item already exists at destination: {new_rel}"));
+            }
+            if fs::rename(&from, &to).is_err() {
+                if from.is_dir() {
+                    copy_dir_recursive_collab(&from, &to)
+                        .map_err(|e| format!("Failed copying folder: {e}"))?;
+                    fs::remove_dir_all(&from)
+                        .map_err(|e| format!("Failed removing source folder: {e}"))?;
+                } else {
+                    fs::copy(&from, &to).map_err(|e| format!("Failed copying file: {e}"))?;
+                    fs::remove_file(&from)
+                        .map_err(|e| format!("Failed removing source file: {e}"))?;
+                }
+            }
+            if let Some(doc) = room.open_docs.remove(&src_rel) {
+                room.open_docs.insert(new_rel.clone(), doc);
+            }
+            if let Some(rev) = room.doc_revs.remove(&src_rel) {
+                room.doc_revs.insert(new_rel.clone(), rev);
+            }
+            room.push_state_to_clients();
+            Ok(Some(json!({
+                "type": "fs_event",
+                "kind": "moved",
+                "oldRelPath": src_rel,
+                "newRelPath": new_rel,
+            })))
+        }
+        "delete" => {
+            let rel = sanitize_rel_path(arg1).ok_or_else(|| "Invalid path".to_string())?;
+            if !room.is_path_allowed_for(actor_id, &rel) {
+                return Err("No permission to delete this item.".to_string());
+            }
+            let target = room.workspace.join(&rel);
+            if !target.exists() {
+                return Err(format!("Path does not exist: {rel}"));
+            }
+            if target.is_dir() {
+                fs::remove_dir_all(&target).map_err(|e| format!("Failed deleting folder: {e}"))?;
+            } else {
+                fs::remove_file(&target).map_err(|e| format!("Failed deleting file: {e}"))?;
+            }
+            room.open_docs.remove(&rel);
+            room.doc_revs.remove(&rel);
+            room.push_state_to_clients();
+            Ok(Some(json!({
+                "type": "fs_event",
+                "kind": "deleted",
+                "relPath": rel,
+            })))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -515,7 +734,7 @@ pub async fn collab_host_start(
                                                 };
                                                 guard.participants.push(participant);
                                                 guard.clients.insert(cid.clone(), out_tx.clone());
-                                                let allowed = guard.allowed_files_for(&cid);
+                                                let (allowed_files, allowed_dirs) = guard.allowed_entries_for(&cid);
                                                 let (eff_mode, eff_paths, _) = guard.effective_acl_for(&cid);
                                                 let payload = json!({
                                                     "type": "welcome",
@@ -524,7 +743,8 @@ pub async fn collab_host_start(
                                                     "accessMode": eff_mode,
                                                     "allowedPaths": eff_paths,
                                                     "participants": guard.participants,
-                                                    "allowedFiles": allowed,
+                                                    "allowedFiles": allowed_files,
+                                                    "allowedDirs": allowed_dirs,
                                                     "chatHistory": guard.chat,
                                                 })
                                                 .to_string();
@@ -688,6 +908,44 @@ pub async fn collab_host_start(
                                             };
                                             let _ = app_conn.emit("collab-chat-message", chat_msg);
                                             emit_host_snapshot(&app_conn, &room_conn, &jurl, &hname).await;
+                                        } else if matches!(
+                                            msg_type,
+                                            "fs_create_file" | "fs_create_dir" | "fs_rename" | "fs_move" | "fs_delete"
+                                        ) {
+                                            let op_kind = msg_type.trim_start_matches("fs_");
+                                            let a1 = val
+                                                .get("relPath")
+                                                .or_else(|| val.get("oldRelPath"))
+                                                .or_else(|| val.get("sourceRelPath"))
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
+                                            let a2 = val
+                                                .get("newRelPath")
+                                                .or_else(|| val.get("targetRelDir"))
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
+                                            let op_res = {
+                                                let mut guard = room_conn.write().await;
+                                                let res = execute_room_fs_op(&mut guard, cid, op_kind, a1, a2);
+                                                if let Ok(Some(ref ev)) = res {
+                                                    let ev_s = ev.to_string();
+                                                    for tx in guard.clients.values() {
+                                                        let _ = tx.send(Message::Text(ev_s.clone().into()));
+                                                    }
+                                                }
+                                                res
+                                            };
+                                            match op_res {
+                                                Ok(Some(ev)) => {
+                                                    let _ = app_conn.emit("collab-fs-event", ev);
+                                                    emit_host_snapshot(&app_conn, &room_conn, &jurl, &hname).await;
+                                                }
+                                                Ok(None) => {}
+                                                Err(err_msg) => {
+                                                    let err = json!({ "type": "error", "message": err_msg }).to_string();
+                                                    let _ = out_tx.send(Message::Text(err.into()));
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -822,6 +1080,7 @@ pub async fn collab_join(
         access_mode: "selected".to_string(),
         allowed_paths: Vec::new(),
         allowed_files: Vec::new(),
+        allowed_dirs: Vec::new(),
         participants: Vec::new(),
         chat: Vec::new(),
     }));
@@ -932,6 +1191,7 @@ pub async fn collab_join(
                                 s.allowed_paths = serde_json::from_value(val.get("allowedPaths").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 s.participants = serde_json::from_value(val.get("participants").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 s.allowed_files = serde_json::from_value(val.get("allowedFiles").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
+                                s.allowed_dirs = serde_json::from_value(val.get("allowedDirs").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 s.chat = serde_json::from_value(val.get("chatHistory").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 let _ = app_read.emit("collab-state", s.clone());
                             }
@@ -941,7 +1201,11 @@ pub async fn collab_join(
                                 s.allowed_paths = serde_json::from_value(val.get("allowedPaths").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 s.participants = serde_json::from_value(val.get("participants").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 s.allowed_files = serde_json::from_value(val.get("allowedFiles").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
+                                s.allowed_dirs = serde_json::from_value(val.get("allowedDirs").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default();
                                 let _ = app_read.emit("collab-state", s.clone());
+                            }
+                            "fs_event" => {
+                                let _ = app_read.emit("collab-fs-event", val);
                             }
                             "file_content" => {
                                 let _ = app_read.emit("collab-file-loaded", val);
@@ -1191,6 +1455,163 @@ pub async fn collab_send_chat(
             emit_host_snapshot(&app, room, join_url, host_name).await;
             Ok(())
         }
+    }
+}
+
+async fn dispatch_local_or_remote_fs(
+    app: &AppHandle,
+    state: &CollabState,
+    ws_msg_type: &str,
+    op_kind: &str,
+    arg1: &str,
+    arg2: &str,
+    ws_payload: Value,
+) -> Result<(), String> {
+    let guard = state.runtime.lock().await;
+    match &*guard {
+        CollabRuntime::Off => Err("Not in an active collaboration session.".to_string()),
+        CollabRuntime::Guest { out_tx, .. } => {
+            let tx_guard = out_tx.read().await;
+            let tx = tx_guard
+                .as_ref()
+                .ok_or_else(|| "Reconnecting to host...".to_string())?;
+            let mut obj = ws_payload;
+            if let Some(m) = obj.as_object_mut() {
+                m.insert("type".to_string(), json!(ws_msg_type));
+            }
+            tx.send(Message::Text(obj.to_string().into()))
+                .map_err(|e| format!("Failed sending workspace action: {e}"))?;
+            Ok(())
+        }
+        CollabRuntime::Host { room, join_url, host_name, .. } => {
+            let ev = {
+                let mut wguard = room.write().await;
+                let res = execute_room_fs_op(&mut wguard, "host", op_kind, arg1, arg2)?;
+                if let Some(ref e) = res {
+                    let s = e.to_string();
+                    for tx in wguard.clients.values() {
+                        let _ = tx.send(Message::Text(s.clone().into()));
+                    }
+                }
+                res
+            };
+            if let Some(e) = ev {
+                let _ = app.emit("collab-fs-event", e);
+            }
+            emit_host_snapshot(app, room, join_url, host_name).await;
+            Ok(())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn collab_create_file(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+    rel_path: String,
+) -> Result<(), String> {
+    dispatch_local_or_remote_fs(
+        &app,
+        &state,
+        "fs_create_file",
+        "create_file",
+        &rel_path,
+        "",
+        json!({ "relPath": rel_path }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn collab_create_dir(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+    rel_path: String,
+) -> Result<(), String> {
+    dispatch_local_or_remote_fs(
+        &app,
+        &state,
+        "fs_create_dir",
+        "create_dir",
+        &rel_path,
+        "",
+        json!({ "relPath": rel_path }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn collab_rename_entry(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+    old_rel_path: String,
+    new_rel_path: String,
+) -> Result<(), String> {
+    dispatch_local_or_remote_fs(
+        &app,
+        &state,
+        "fs_rename",
+        "rename",
+        &old_rel_path,
+        &new_rel_path,
+        json!({ "oldRelPath": old_rel_path, "newRelPath": new_rel_path }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn collab_move_entry(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+    source_rel_path: String,
+    target_rel_dir: String,
+) -> Result<(), String> {
+    dispatch_local_or_remote_fs(
+        &app,
+        &state,
+        "fs_move",
+        "move",
+        &source_rel_path,
+        &target_rel_dir,
+        json!({ "sourceRelPath": source_rel_path, "targetRelDir": target_rel_dir }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn collab_delete_entry(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+    rel_path: String,
+) -> Result<(), String> {
+    dispatch_local_or_remote_fs(
+        &app,
+        &state,
+        "fs_delete",
+        "delete",
+        &rel_path,
+        "",
+        json!({ "relPath": rel_path }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn collab_refresh_workspace(
+    app: AppHandle,
+    state: State<'_, CollabState>,
+) -> Result<(), String> {
+    let guard = state.runtime.lock().await;
+    match &*guard {
+        CollabRuntime::Host { room, join_url, host_name, .. } => {
+            {
+                let r = room.read().await;
+                r.push_state_to_clients();
+            }
+            emit_host_snapshot(&app, room, join_url, host_name).await;
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 

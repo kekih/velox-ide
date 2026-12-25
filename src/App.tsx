@@ -608,12 +608,23 @@ export function App() {
     let unlistenCollabDoc: (() => void) | undefined;
     let unlistenCollabChat: (() => void) | undefined;
     let unlistenCollabPresence: (() => void) | undefined;
+    let unlistenCollabFs: (() => void) | undefined;
     let unlistenCollabErr: (() => void) | undefined;
 
     void collabApi.status().then(setCollabSnapshot).catch(() => {});
 
     void listen<CollabSnapshot>("collab-state", (ev) => {
+      const prevMode = collabStateRef.current.mode;
+      const prevActive = collabStateRef.current.active;
       setCollabSnapshot(ev.payload);
+      if (
+        !prevActive &&
+        ev.payload.active &&
+        ev.payload.mode === "guest" &&
+        prevMode !== "guest"
+      ) {
+        notify(`Общий Workspace «${ev.payload.projectName}» подключён в Проводнике!`);
+      }
       if (!ev.payload.active) {
         setRemoteEditorCursors({});
         setRemoteScreenPointers({});
@@ -622,6 +633,65 @@ export function App() {
       }
     }).then((fn) => {
       unlistenCollabState = fn;
+    });
+
+    void listen<{
+      kind: string;
+      relPath?: string;
+      oldRelPath?: string;
+      newRelPath?: string;
+    }>("collab-fs-event", (ev) => {
+      const p = ev.payload;
+      if (!p) return;
+      if (collabStateRef.current.mode === "host") {
+        setRefreshToken((t) => t + 1);
+      }
+      if (p.kind === "deleted" && p.relPath) {
+        const delRel = p.relPath;
+        setTabs((prev) =>
+          prev.filter(
+            (t) =>
+              !(
+                (t.isCollabRemote &&
+                  (t.collabRelPath === delRel ||
+                    t.collabRelPath?.startsWith(delRel + "/"))) ||
+                (!t.isCollabRemote &&
+                  (t.path.endsWith("/" + delRel) ||
+                    t.path.includes("/" + delRel + "/")))
+              )
+          )
+        );
+      } else if ((p.kind === "renamed" || p.kind === "moved") && p.oldRelPath && p.newRelPath) {
+        const oldR = p.oldRelPath;
+        const newR = p.newRelPath;
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.kind !== "file") return t;
+            if (t.isCollabRemote && t.collabRelPath === oldR) {
+              const name = newR.split("/").pop() || newR;
+              return {
+                ...t,
+                id: `collab:${newR}`,
+                path: newR,
+                collabRelPath: newR,
+                title: `${name} [Collab]`,
+              };
+            }
+            if (t.isCollabRemote && t.collabRelPath?.startsWith(oldR + "/")) {
+              const updatedRel = newR + t.collabRelPath.slice(oldR.length);
+              return {
+                ...t,
+                id: `collab:${updatedRel}`,
+                path: updatedRel,
+                collabRelPath: updatedRel,
+              };
+            }
+            return t;
+          })
+        );
+      }
+    }).then((fn) => {
+      unlistenCollabFs = fn;
     });
 
     void listen<{ relPath: string; content: string; readOnly: boolean; rev?: number }>(
@@ -802,6 +872,7 @@ export function App() {
       unlistenCollabDoc?.();
       unlistenCollabChat?.();
       unlistenCollabPresence?.();
+      unlistenCollabFs?.();
       unlistenCollabErr?.();
     };
   }, [notify]);
@@ -1094,6 +1165,9 @@ export function App() {
     void refreshJavaProject();
     void refreshPythonProject();
     void refreshAndroidProject();
+    if (collabStateRef.current.active && collabStateRef.current.mode === "host") {
+      void collabApi.refreshWorkspace().catch(() => {});
+    }
   }, [
     refreshGit,
     refreshWorkspaceIndex,
@@ -2617,8 +2691,8 @@ export function App() {
         setSearchEverywhereOpen(true);
       } else if (key === "p" && !e.shiftKey) {
         e.preventDefault();
-        if (workspacePath) {
-          void refreshWorkspaceIndex();
+        if (workspacePath || (collabSnapshot.active && collabSnapshot.mode === "guest")) {
+          if (workspacePath) void refreshWorkspaceIndex();
           setQuickOpenVisible(true);
         } else {
           notify("Open a project folder first (Ctrl+O).");
@@ -2797,11 +2871,19 @@ export function App() {
         {sidebarView === "explorer" && (
           <FileTree
             workspacePath={workspacePath}
-            activeFilePath={activeTab?.kind === "file" ? activeTab.path : null}
+            activeFilePath={
+              activeTab?.kind === "file"
+                ? activeTab.isCollabRemote && activeTab.collabRelPath
+                  ? activeTab.collabRelPath
+                  : activeTab.path
+                : null
+            }
             gitFiles={gitStatus?.files ?? []}
             refreshToken={refreshToken}
             settings={settings}
+            collab={collabSnapshot}
             onOpenFile={(p) => void openFileTab(p)}
+            onOpenCollabFile={(rel) => void openTaggedCollabFile(rel)}
             onOpenFolder={() => void handleOpenFolder()}
             onSetWorkspacePath={(dir) => {
               setWorkspacePath(dir);
@@ -3009,6 +3091,10 @@ export function App() {
             onToggleShowPointers={() => setShowCollabPointers((v) => !v)}
             onClearUnread={() => setUnreadCollabChat(0)}
             onOpenTaggedFile={(rel) => void openTaggedCollabFile(rel)}
+            onOpenExplorer={() => {
+              setSidebarView("explorer");
+              setSidebarOpen(true);
+            }}
             onNotify={notify}
           />
         )}
@@ -3466,8 +3552,8 @@ export function App() {
           linuxSupported={linuxSupported}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenQuickOpen={() => {
-            if (workspacePath) {
-              void refreshWorkspaceIndex();
+            if (workspacePath || (collabSnapshot.active && collabSnapshot.mode === "guest")) {
+              if (workspacePath) void refreshWorkspaceIndex();
               setQuickOpenVisible(true);
             } else {
               void handleOpenFolder();
@@ -4125,8 +4211,8 @@ export function App() {
                     <button
                       className="welcome-card"
                       onClick={() => {
-                        if (workspacePath) {
-                          void refreshWorkspaceIndex();
+                        if (workspacePath || (collabSnapshot.active && collabSnapshot.mode === "guest")) {
+                          if (workspacePath) void refreshWorkspaceIndex();
                           setQuickOpenVisible(true);
                         } else {
                           notify(ui.searchEmpty);
@@ -4508,10 +4594,24 @@ export function App() {
 
       <QuickOpenModal
         open={quickOpenVisible}
-        files={workspaceFiles}
+        files={
+          collabSnapshot.active && collabSnapshot.mode === "guest"
+            ? collabSnapshot.allowedFiles.map((rel) => ({
+                name: rel.split("/").pop() || rel,
+                relativePath: rel,
+                path: rel,
+              }))
+            : workspaceFiles
+        }
         settings={settings}
         onClose={() => setQuickOpenVisible(false)}
-        onSelect={(p) => void openFileTab(p)}
+        onSelect={(p) => {
+          if (collabSnapshot.active && collabSnapshot.mode === "guest") {
+            void openTaggedCollabFile(p);
+          } else {
+            void openFileTab(p);
+          }
+        }}
       />
 
       <NewJavaProjectModal

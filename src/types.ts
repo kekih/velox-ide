@@ -310,6 +310,7 @@ export interface CollabSnapshot {
   accessMode: "all" | "selected" | string;
   allowedPaths: string[];
   allowedFiles: string[];
+  allowedDirs?: string[];
   participants: CollabParticipant[];
   chat: CollabChatMessage[];
 }

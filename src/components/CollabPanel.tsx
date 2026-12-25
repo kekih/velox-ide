@@ -33,6 +33,7 @@ interface CollabPanelProps {
   onToggleShowPointers: () => void;
   onClearUnread: () => void;
   onOpenTaggedFile: (relPath: string) => void;
+  onOpenExplorer?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -46,6 +47,7 @@ export function CollabPanel({
   onToggleShowPointers,
   onClearUnread,
   onOpenTaggedFile,
+  onOpenExplorer,
   onNotify,
 }: CollabPanelProps) {
   const isRu = language === "ru";
@@ -386,6 +388,19 @@ export function CollabPanel({
                       : "Show live cursors, clicks & phone taps"}
                   </span>
                 </label>
+                {onOpenExplorer && (
+                  <button
+                    className="primary-btn full-width"
+                    onClick={onOpenExplorer}
+                  >
+                    <FileCode2 size={13} />
+                    <span>
+                      {isRu
+                        ? "Открыть общий Workspace (Проводник)"
+                        : "Open Shared Workspace Explorer"}
+                    </span>
+                  </button>
+                )}
                 <button
                   className="secondary-btn full-width"
                   onClick={() => void collabApi.stop()}

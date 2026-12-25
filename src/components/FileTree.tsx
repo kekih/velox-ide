@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  File as FileGlyph,
   FilePlus,
+  Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
@@ -11,10 +14,16 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
-import { fsApi } from "../api/tauri";
-import type { FileEntry, GitFileStatus, VeloxSettings } from "../types";
+import { collabApi, fsApi } from "../api/tauri";
+import type {
+  CollabSnapshot,
+  FileEntry,
+  GitFileStatus,
+  VeloxSettings,
+} from "../types";
 import { getStrings } from "../utils/i18n";
 import { FileIcon } from "../utils/icons";
 
@@ -24,7 +33,9 @@ interface FileTreeProps {
   gitFiles: GitFileStatus[];
   refreshToken: number;
   settings: VeloxSettings;
+  collab?: CollabSnapshot;
   onOpenFile: (path: string) => void;
+  onOpenCollabFile?: (relPath: string) => void;
   onOpenFolder: () => void;
   onSetWorkspacePath?: (path: string) => void;
   onEntryMoved?: (oldPath: string, newPath: string) => void;
@@ -32,16 +43,128 @@ interface FileTreeProps {
   onWorkspaceChanged: () => void;
 }
 
+type InlineEditState =
+  | { kind: "create-file"; parentPath: string }
+  | { kind: "create-dir"; parentPath: string }
+  | { kind: "rename"; entry: FileEntry; draft: string };
+
+interface InlineInputRowProps {
+  depth: number;
+  isDir: boolean;
+  initialValue: string;
+  placeholder: string;
+  busy?: boolean;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+}
+
+function InlineInputRow({
+  depth,
+  isDir,
+  initialValue,
+  placeholder,
+  busy,
+  onSubmit,
+  onCancel,
+}: InlineInputRowProps) {
+  const [val, setVal] = useState(initialValue);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    const dot = initialValue.lastIndexOf(".");
+    if (!isDir && dot > 0) {
+      el.setSelectionRange(0, dot);
+    } else {
+      el.select();
+    }
+  }, [initialValue, isDir]);
+
+  const commit = () => {
+    const clean = val.trim();
+    if (!clean || busy) {
+      onCancel();
+      return;
+    }
+    onSubmit(clean);
+  };
+
+  return (
+    <div
+      className="tree-inline-row"
+      style={{ paddingLeft: `${8 + depth * 14}px` }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <span className="tree-inline-icon">
+        {isDir ? (
+          <Folder size={14} color="var(--accent)" />
+        ) : (
+          <FileGlyph size={14} color="var(--text-secondary)" />
+        )}
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        className="tree-inline-input"
+        placeholder={placeholder}
+        value={val}
+        disabled={busy}
+        onChange={(e) => setVal(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+      />
+      <button
+        type="button"
+        className="tree-inline-btn ok"
+        title="OK"
+        disabled={busy || !val.trim()}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={commit}
+      >
+        <Check size={13} />
+      </button>
+      <button
+        type="button"
+        className="tree-inline-btn cancel"
+        title="Cancel"
+        disabled={busy}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onCancel}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
 interface TreeNodeProps {
   entry: FileEntry;
   depth: number;
+  isCollabGuest: boolean;
+  canEditCollab: boolean;
+  collabChildrenMap?: Map<string, FileEntry[]>;
   workspacePath: string;
   activeFilePath: string | null;
   gitMap: Map<string, GitFileStatus>;
   refreshToken: number;
   settings: VeloxSettings;
+  inlineEdit: InlineEditState | null;
+  inlineBusy: boolean;
+  onStartInline: (state: InlineEditState) => void;
+  onSubmitInline: (value: string) => void;
+  onCancelInline: () => void;
   onOpenFile: (path: string) => void;
   onRequestMove: (entry: FileEntry) => void;
+  onRequestDelete: (entry: FileEntry) => void;
   onSetWorkspacePath?: (path: string) => void;
   onNotify: (msg: string) => void;
   onChanged: () => void;
@@ -50,38 +173,67 @@ interface TreeNodeProps {
 function TreeNode({
   entry,
   depth,
+  isCollabGuest,
+  canEditCollab,
+  collabChildrenMap,
   workspacePath,
   activeFilePath,
   gitMap,
   refreshToken,
   settings,
+  inlineEdit,
+  inlineBusy,
+  onStartInline,
+  onSubmitInline,
+  onCancelInline,
   onOpenFile,
   onRequestMove,
+  onRequestDelete,
   onSetWorkspacePath,
   onNotify,
   onChanged,
 }: TreeNodeProps) {
   const [expanded, setExpanded] = useState(false);
-  const [children, setChildren] = useState<FileEntry[]>([]);
+  const [diskChildren, setDiskChildren] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const isCreatingInsideThis =
+    entry.isDir &&
+    inlineEdit &&
+    (inlineEdit.kind === "create-file" || inlineEdit.kind === "create-dir") &&
+    inlineEdit.parentPath === entry.path;
+
+  const isRenamingThis =
+    inlineEdit?.kind === "rename" && inlineEdit.entry.path === entry.path;
+
   const loadChildren = useCallback(async () => {
+    if (isCollabGuest) return;
     setLoading(true);
     try {
       const items = await fsApi.listDirectory(entry.path);
-      setChildren(items);
+      setDiskChildren(items);
     } catch (err) {
       onNotify(String(err));
     } finally {
       setLoading(false);
     }
-  }, [entry.path, onNotify]);
+  }, [entry.path, isCollabGuest, onNotify]);
 
   useEffect(() => {
-    if (entry.isDir && expanded) {
+    if (!isCollabGuest && entry.isDir && expanded) {
       void loadChildren();
     }
-  }, [entry.isDir, expanded, refreshToken, loadChildren]);
+  }, [isCollabGuest, entry.isDir, expanded, refreshToken, loadChildren]);
+
+  useEffect(() => {
+    if (isCreatingInsideThis) {
+      setExpanded(true);
+    }
+  }, [isCreatingInsideThis]);
+
+  const children = isCollabGuest
+    ? collabChildrenMap?.get(entry.path) ?? []
+    : diskChildren;
 
   const toggle = async () => {
     if (!entry.isDir) {
@@ -90,63 +242,19 @@ function TreeNode({
     }
     const next = !expanded;
     setExpanded(next);
-    if (next && children.length === 0) {
+    if (!isCollabGuest && next && diskChildren.length === 0) {
       await loadChildren();
     }
   };
 
-  const relPath = entry.path.startsWith(workspacePath + "/")
+  const relPath = isCollabGuest
+    ? entry.path
+    : entry.path.startsWith(workspacePath + "/")
     ? entry.path.slice(workspacePath.length + 1)
     : entry.name;
-  const gitInfo = gitMap.get(relPath);
+  const gitInfo = isCollabGuest ? undefined : gitMap.get(relPath);
   const isActive = activeFilePath === entry.path;
-
-  const handleCreateInside = async (isDir: boolean, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const label = isDir ? "New folder name:" : "New file name:";
-    const name = window.prompt(label);
-    if (!name || !name.trim()) return;
-    const target = `${entry.path}/${name.trim()}`;
-    try {
-      if (isDir) {
-        await fsApi.createDirectory(target);
-      } else {
-        await fsApi.createFile(target);
-        onOpenFile(target);
-      }
-      setExpanded(true);
-      await loadChildren();
-      onChanged();
-    } catch (err) {
-      onNotify(String(err));
-    }
-  };
-
-  const handleRename = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const nextName = window.prompt("Rename to:", entry.name);
-    if (!nextName || !nextName.trim() || nextName.trim() === entry.name) return;
-    const parent = entry.path.slice(0, entry.path.lastIndexOf("/"));
-    const target = `${parent}/${nextName.trim()}`;
-    try {
-      await fsApi.renameEntry(entry.path, target);
-      onChanged();
-    } catch (err) {
-      onNotify(String(err));
-    }
-  };
-
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const confirmed = window.confirm(`Delete "${entry.name}"?`);
-    if (!confirmed) return;
-    try {
-      await fsApi.deleteEntry(entry.path);
-      onChanged();
-    } catch (err) {
-      onNotify(String(err));
-    }
-  };
+  const allowMutate = !isCollabGuest || canEditCollab;
 
   const statusTag = gitInfo
     ? gitInfo.untracked
@@ -164,36 +272,54 @@ function TreeNode({
       : "git-modified"
     : "";
 
-  const renderArrow = () => {
-    if (!entry.isDir || settings.folderArrowStyle === "none") return null;
-    if (settings.folderArrowStyle === "plusminus") {
-      return expanded ? <Minus size={11} /> : <Plus size={11} />;
-    }
-    return expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />;
-  };
+  if (isRenamingThis) {
+    return (
+      <InlineInputRow
+        depth={depth}
+        isDir={entry.isDir}
+        initialValue={entry.name}
+        placeholder={entry.name}
+        busy={inlineBusy}
+        onSubmit={onSubmitInline}
+        onCancel={onCancelInline}
+      />
+    );
+  }
 
   return (
     <div>
       <div
         className={`tree-row ${isActive ? "active" : ""}`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
-        onClick={toggle}
+        onClick={() => void toggle()}
+        title={entry.path}
       >
-        {settings.folderArrowStyle !== "none" && (
-          <span className="tree-chevron">{renderArrow()}</span>
-        )}
+        <span className="tree-chevron">
+          {entry.isDir ? (
+            settings.folderArrowStyle === "none" ? null : settings.folderArrowStyle ===
+              "plusminus" ? (
+              expanded ? (
+                <Minus size={12} />
+              ) : (
+                <Plus size={12} />
+              )
+            ) : expanded ? (
+              <ChevronDown size={14} />
+            ) : (
+              <ChevronRight size={14} />
+            )
+          ) : null}
+        </span>
 
-        {settings.iconPack !== "minimal-text" && (
-          <span className="tree-icon">
-            <FileIcon
-              name={entry.name}
-              isDir={entry.isDir}
-              expanded={expanded}
-              pack={settings.iconPack}
-              size={settings.iconSize}
-            />
-          </span>
-        )}
+        <span className="tree-icon">
+          <FileIcon
+            name={entry.name}
+            isDir={entry.isDir}
+            expanded={expanded}
+            pack={settings.iconPack}
+            size={settings.iconSize}
+          />
+        </span>
 
         <span className={`tree-name ${statusClass}`}>{entry.name}</span>
 
@@ -201,66 +327,110 @@ function TreeNode({
           <span className={`tree-git-badge ${statusClass}`}>{statusTag}</span>
         )}
 
-        <div className="tree-row-actions">
-          {entry.isDir && (
-            <>
-              <button
-                className="icon-mini-btn"
-                title="New File"
-                onClick={(e) => handleCreateInside(false, e)}
-              >
-                <FilePlus size={12} />
-              </button>
-              <button
-                className="icon-mini-btn"
-                title="New Folder"
-                onClick={(e) => handleCreateInside(true, e)}
-              >
-                <FolderPlus size={12} />
-              </button>
-              {onSetWorkspacePath && (
+        {allowMutate && (
+          <div className="tree-row-actions">
+            {entry.isDir && (
+              <>
                 <button
                   className="icon-mini-btn"
-                  title={
-                    settings.language === "ru"
-                      ? "Открыть как рабочую папку"
-                      : "Set as Workspace Folder"
-                  }
+                  title={settings.language === "ru" ? "Новый файл" : "New File"}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSetWorkspacePath(entry.path);
+                    setExpanded(true);
+                    onStartInline({ kind: "create-file", parentPath: entry.path });
                   }}
                 >
-                  <FolderOpen size={12} />
+                  <FilePlus size={12} />
                 </button>
-              )}
-            </>
-          )}
-          <button
-            className="icon-mini-btn"
-            title={
-              settings.language === "ru"
-                ? "Переместить в папку..."
-                : "Move to Folder..."
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              onRequestMove(entry);
-            }}
-          >
-            <FolderInput size={12} />
-          </button>
-          <button className="icon-mini-btn" title="Rename" onClick={handleRename}>
-            <Pencil size={12} />
-          </button>
-          <button className="icon-mini-btn" title="Delete" onClick={handleDelete}>
-            <Trash2 size={12} />
-          </button>
-        </div>
+                <button
+                  className="icon-mini-btn"
+                  title={settings.language === "ru" ? "Новая папка" : "New Folder"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExpanded(true);
+                    onStartInline({ kind: "create-dir", parentPath: entry.path });
+                  }}
+                >
+                  <FolderPlus size={12} />
+                </button>
+                {!isCollabGuest && onSetWorkspacePath && (
+                  <button
+                    className="icon-mini-btn"
+                    title={
+                      settings.language === "ru"
+                        ? "Открыть как рабочую папку"
+                        : "Set as Workspace Folder"
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSetWorkspacePath(entry.path);
+                    }}
+                  >
+                    <FolderOpen size={12} />
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              className="icon-mini-btn"
+              title={
+                settings.language === "ru"
+                  ? "Переместить в папку..."
+                  : "Move to Folder..."
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestMove(entry);
+              }}
+            >
+              <FolderInput size={12} />
+            </button>
+            <button
+              className="icon-mini-btn"
+              title={settings.language === "ru" ? "Переименовать" : "Rename"}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStartInline({ kind: "rename", entry, draft: entry.name });
+              }}
+            >
+              <Pencil size={12} />
+            </button>
+            <button
+              className="icon-mini-btn"
+              title={settings.language === "ru" ? "Удалить" : "Delete"}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestDelete(entry);
+              }}
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        )}
       </div>
 
       {entry.isDir && expanded && (
         <div>
+          {isCreatingInsideThis && (
+            <InlineInputRow
+              depth={depth + 1}
+              isDir={inlineEdit.kind === "create-dir"}
+              initialValue=""
+              placeholder={
+                inlineEdit.kind === "create-dir"
+                  ? settings.language === "ru"
+                    ? "Имя новой папки..."
+                    : "New folder name..."
+                  : settings.language === "ru"
+                  ? "Имя файла (напр. main.ts)..."
+                  : "File name (e.g. main.ts)..."
+              }
+              busy={inlineBusy}
+              onSubmit={onSubmitInline}
+              onCancel={onCancelInline}
+            />
+          )}
+
           {loading && children.length === 0 ? (
             <div
               className="tree-loading"
@@ -274,13 +444,22 @@ function TreeNode({
                 key={child.path}
                 entry={child}
                 depth={depth + 1}
+                isCollabGuest={isCollabGuest}
+                canEditCollab={canEditCollab}
+                collabChildrenMap={collabChildrenMap}
                 workspacePath={workspacePath}
                 activeFilePath={activeFilePath}
                 gitMap={gitMap}
                 refreshToken={refreshToken}
                 settings={settings}
+                inlineEdit={inlineEdit}
+                inlineBusy={inlineBusy}
+                onStartInline={onStartInline}
+                onSubmitInline={onSubmitInline}
+                onCancelInline={onCancelInline}
                 onOpenFile={onOpenFile}
                 onRequestMove={onRequestMove}
+                onRequestDelete={onRequestDelete}
                 onSetWorkspacePath={onSetWorkspacePath}
                 onNotify={onNotify}
                 onChanged={onChanged}
@@ -293,21 +472,113 @@ function TreeNode({
   );
 }
 
+function buildCollabTree(
+  files: string[],
+  dirs: string[]
+): {
+  roots: FileEntry[];
+  childrenMap: Map<string, FileEntry[]>;
+  allDirs: string[];
+} {
+  const dirSet = new Set<string>();
+  const fileSet = new Set<string>();
+
+  for (const d of dirs) {
+    const clean = d.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!clean) continue;
+    const parts = clean.split("/");
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      dirSet.add(cur);
+    }
+  }
+
+  for (const f of files) {
+    const clean = f.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!clean) continue;
+    fileSet.add(clean);
+    const parts = clean.split("/");
+    let cur = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur ? `${cur}/${parts[i]}` : parts[i];
+      dirSet.add(cur);
+    }
+  }
+
+  const childrenMap = new Map<string, FileEntry[]>();
+  const addToParent = (parent: string, entry: FileEntry) => {
+    const list = childrenMap.get(parent) ?? [];
+    list.push(entry);
+    childrenMap.set(parent, list);
+  };
+
+  for (const d of dirSet) {
+    const idx = d.lastIndexOf("/");
+    const parent = idx === -1 ? "" : d.slice(0, idx);
+    const name = idx === -1 ? d : d.slice(idx + 1);
+    addToParent(parent, { name, path: d, isDir: true, size: 0 });
+  }
+
+  for (const f of fileSet) {
+    const idx = f.lastIndexOf("/");
+    const parent = idx === -1 ? "" : f.slice(0, idx);
+    const name = idx === -1 ? f : f.slice(idx + 1);
+    addToParent(parent, { name, path: f, isDir: false, size: 0 });
+  }
+
+  for (const [k, list] of childrenMap) {
+    list.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+    childrenMap.set(k, list);
+  }
+
+  const allDirs = Array.from(dirSet).sort((a, b) =>
+    a.toLowerCase().localeCompare(b.toLowerCase())
+  );
+
+  return {
+    roots: childrenMap.get("") ?? [],
+    childrenMap,
+    allDirs,
+  };
+}
+
 export function FileTree({
   workspacePath,
   activeFilePath,
   gitFiles,
   refreshToken,
   settings,
+  collab,
   onOpenFile,
+  onOpenCollabFile,
   onOpenFolder,
   onSetWorkspacePath,
   onEntryMoved,
   onNotify,
   onWorkspaceChanged,
 }: FileTreeProps) {
-  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const isRu = settings.language === "ru";
+  const isCollabGuest = Boolean(collab?.active && collab.mode === "guest");
+  const selfParticipant = collab?.participants.find(
+    (p) => p.id === collab.selfId
+  );
+  const canEditCollab =
+    !isCollabGuest ||
+    selfParticipant?.role === "editor" ||
+    selfParticipant?.role === "host";
+
+  const [diskEntries, setDiskEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
+  const [inlineBusy, setInlineBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   const [moveTarget, setMoveTarget] = useState<FileEntry | null>(null);
   const [moveDirs, setMoveDirs] = useState<Array<{ label: string; path: string }>>([]);
   const [moveFilter, setMoveFilter] = useState("");
@@ -315,24 +586,32 @@ export function FileTree({
   const [movingBusy, setMovingBusy] = useState(false);
 
   const loadRoot = useCallback(async () => {
+    if (isCollabGuest) return;
     if (!workspacePath) {
-      setEntries([]);
+      setDiskEntries([]);
       return;
     }
     setLoading(true);
     try {
       const items = await fsApi.listDirectory(workspacePath);
-      setEntries(items);
+      setDiskEntries(items);
     } catch (err) {
       onNotify(String(err));
     } finally {
       setLoading(false);
     }
-  }, [workspacePath, onNotify]);
+  }, [workspacePath, isCollabGuest, onNotify]);
 
   useEffect(() => {
     void loadRoot();
   }, [loadRoot, refreshToken]);
+
+  const collabTree = useMemo(() => {
+    if (!isCollabGuest || !collab) return null;
+    return buildCollabTree(collab.allowedFiles ?? [], collab.allowedDirs ?? []);
+  }, [isCollabGuest, collab]);
+
+  const entries = isCollabGuest ? collabTree?.roots ?? [] : diskEntries;
 
   const gitMap = new Map<string, GitFileStatus>();
   for (const f of gitFiles) {
@@ -340,75 +619,182 @@ export function FileTree({
   }
 
   const s = getStrings(settings.language);
-  const folderTitle = workspacePath
+  const folderTitle = isCollabGuest
+    ? collab?.projectName || "Shared Workspace"
+    : workspacePath
     ? workspacePath.split("/").pop() || workspacePath
     : s.noWorkspace;
 
-  const createRootItem = async (isDir: boolean) => {
-    if (!workspacePath) return;
-    const name = window.prompt(isDir ? `${s.newFolder}:` : `${s.newFile}:`);
-    if (!name || !name.trim()) return;
-    const target = `${workspacePath}/${name.trim()}`;
+  const rootTargetKey = isCollabGuest ? "" : workspacePath ?? "";
+
+  const handleOpenItem = (p: string) => {
+    if (isCollabGuest && onOpenCollabFile) {
+      onOpenCollabFile(p);
+    } else {
+      onOpenFile(p);
+    }
+  };
+
+  const handleSubmitInline = async (rawName: string) => {
+    if (!inlineEdit) return;
+    const cleanName = rawName.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+    if (!cleanName) {
+      setInlineEdit(null);
+      return;
+    }
+
+    setInlineBusy(true);
     try {
-      if (isDir) {
-        await fsApi.createDirectory(target);
+      if (isCollabGuest) {
+        if (inlineEdit.kind === "create-file") {
+          const rel = inlineEdit.parentPath
+            ? `${inlineEdit.parentPath}/${cleanName}`
+            : cleanName;
+          await collabApi.createFile(rel);
+          setInlineEdit(null);
+          onOpenCollabFile?.(rel);
+        } else if (inlineEdit.kind === "create-dir") {
+          const rel = inlineEdit.parentPath
+            ? `${inlineEdit.parentPath}/${cleanName}`
+            : cleanName;
+          await collabApi.createDir(rel);
+          setInlineEdit(null);
+        } else if (inlineEdit.kind === "rename") {
+          const oldRel = inlineEdit.entry.path;
+          if (cleanName === inlineEdit.entry.name) {
+            setInlineEdit(null);
+            return;
+          }
+          const idx = oldRel.lastIndexOf("/");
+          const newRel = idx === -1 ? cleanName : `${oldRel.slice(0, idx)}/${cleanName}`;
+          await collabApi.renameEntry(oldRel, newRel);
+          setInlineEdit(null);
+        }
       } else {
-        await fsApi.createFile(target);
-        onOpenFile(target);
+        if (inlineEdit.kind === "create-file") {
+          const target = `${inlineEdit.parentPath.replace(/\/+$/, "")}/${cleanName}`;
+          await fsApi.createFile(target);
+          setInlineEdit(null);
+          onWorkspaceChanged();
+          onOpenFile(target);
+        } else if (inlineEdit.kind === "create-dir") {
+          const target = `${inlineEdit.parentPath.replace(/\/+$/, "")}/${cleanName}`;
+          await fsApi.createDirectory(target);
+          setInlineEdit(null);
+          onWorkspaceChanged();
+        } else if (inlineEdit.kind === "rename") {
+          const entry = inlineEdit.entry;
+          if (cleanName === entry.name) {
+            setInlineEdit(null);
+            return;
+          }
+          const parent = entry.path.slice(0, entry.path.lastIndexOf("/"));
+          const target = `${parent}/${cleanName}`;
+          await fsApi.renameEntry(entry.path, target);
+          setInlineEdit(null);
+          onEntryMoved?.(entry.path, target);
+          onWorkspaceChanged();
+        }
       }
-      onWorkspaceChanged();
     } catch (err) {
       onNotify(String(err));
+    } finally {
+      setInlineBusy(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeletingBusy(true);
+    try {
+      if (isCollabGuest) {
+        await collabApi.deleteEntry(deleteTarget.path);
+      } else {
+        await fsApi.deleteEntry(deleteTarget.path);
+        onWorkspaceChanged();
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
   const openMoveDialog = async (entry: FileEntry) => {
-    if (!workspacePath) return;
     setMoveTarget(entry);
     setMoveFilter("");
-    const currentParent = entry.path.slice(0, entry.path.lastIndexOf("/")) || workspacePath;
+
+    if (isCollabGuest) {
+      const idx = entry.path.lastIndexOf("/");
+      setMoveCustomDest(idx === -1 ? "" : entry.path.slice(0, idx));
+      const dirs = (collabTree?.allDirs ?? []).filter(
+        (d) => d !== entry.path && !d.startsWith(entry.path + "/")
+      );
+      setMoveDirs([
+        {
+          label: isRu
+            ? `/ (Корень общего проекта: ${folderTitle})`
+            : `/ (Shared Root: ${folderTitle})`,
+          path: "",
+        },
+        ...dirs.map((d) => ({ label: `/${d}`, path: d })),
+      ]);
+      return;
+    }
+
+    if (!workspacePath) return;
+    const currentParent =
+      entry.path.slice(0, entry.path.lastIndexOf("/")) || workspacePath;
     setMoveCustomDest(currentParent);
     try {
       const dirs = await fsApi.listWorkspaceDirs(workspacePath, 800);
-      const filtered = [
+      setMoveDirs([
         {
-          label:
-            settings.language === "ru"
-              ? `/ (Корень проекта: ${folderTitle})`
-              : `/ (Workspace Root: ${folderTitle})`,
+          label: isRu
+            ? `/ (Корень проекта: ${folderTitle})`
+            : `/ (Workspace Root: ${folderTitle})`,
           path: workspacePath,
         },
         ...dirs
           .filter(
-            (d) =>
-              d.path !== entry.path &&
-              !d.path.startsWith(entry.path + "/")
+            (d) => d.path !== entry.path && !d.path.startsWith(entry.path + "/")
           )
           .map((d) => ({
             label: `/${d.relativePath}`,
             path: d.path,
           })),
-      ];
-      setMoveDirs(filtered);
+      ]);
     } catch {
       setMoveDirs([{ label: workspacePath, path: workspacePath }]);
     }
   };
 
   const executeMove = async (destDir: string) => {
-    if (!moveTarget || !destDir.trim()) return;
+    if (!moveTarget) return;
+    if (!isCollabGuest && !destDir.trim()) return;
     setMovingBusy(true);
     try {
-      const newPath = await fsApi.moveEntry(moveTarget.path, destDir.trim());
-      const oldPath = moveTarget.path;
-      setMoveTarget(null);
-      onEntryMoved?.(oldPath, newPath);
-      onWorkspaceChanged();
-      onNotify(
-        settings.language === "ru"
-          ? `Перемещено в ${destDir.trim()}`
-          : `Moved to ${destDir.trim()}`
-      );
+      if (isCollabGuest) {
+        await collabApi.moveEntry(moveTarget.path, destDir.trim());
+        setMoveTarget(null);
+        onNotify(
+          isRu
+            ? `Перемещено в ${destDir.trim() || "/"}`
+            : `Moved to ${destDir.trim() || "/"}`
+        );
+      } else {
+        const newPath = await fsApi.moveEntry(moveTarget.path, destDir.trim());
+        const oldPath = moveTarget.path;
+        setMoveTarget(null);
+        onEntryMoved?.(oldPath, newPath);
+        onWorkspaceChanged();
+        onNotify(
+          isRu
+            ? `Перемещено в ${destDir.trim()}`
+            : `Moved to ${destDir.trim()}`
+        );
+      }
     } catch (err) {
       onNotify(String(err));
     } finally {
@@ -416,53 +802,100 @@ export function FileTree({
     }
   };
 
+  const isCreatingAtRoot =
+    inlineEdit &&
+    (inlineEdit.kind === "create-file" || inlineEdit.kind === "create-dir") &&
+    inlineEdit.parentPath === rootTargetKey;
+
+  const hasActiveWorkspace = isCollabGuest || Boolean(workspacePath);
+  const canCreateRoot = isCollabGuest ? canEditCollab : Boolean(workspacePath);
+
   return (
     <div className="sidebar-pane">
       <div className="sidebar-header">
-        <span className="sidebar-title" title={workspacePath ?? ""}>
-          {s.explorerTitle} · {folderTitle}
+        <span className="sidebar-title" title={workspacePath ?? folderTitle}>
+          {isCollabGuest ? "COLLAB" : s.explorerTitle} · {folderTitle}
         </span>
         <div className="sidebar-actions">
-          <button
-            className="icon-btn"
-            title={
-              settings.language === "ru"
-                ? "Сменить рабочую папку..."
-                : "Change Workspace Folder..."
-            }
-            onClick={onOpenFolder}
-          >
-            <FolderOpen size={14} />
-          </button>
-          {workspacePath && (
+          {!isCollabGuest && (
+            <button
+              className="icon-btn"
+              title={
+                isRu
+                  ? "Сменить рабочую папку..."
+                  : "Change Workspace Folder..."
+              }
+              onClick={onOpenFolder}
+            >
+              <FolderOpen size={14} />
+            </button>
+          )}
+          {canCreateRoot && (
             <>
               <button
                 className="icon-btn"
                 title={s.newFile}
-                onClick={() => createRootItem(false)}
+                onClick={() =>
+                  setInlineEdit({
+                    kind: "create-file",
+                    parentPath: rootTargetKey,
+                  })
+                }
               >
                 <FilePlus size={14} />
               </button>
               <button
                 className="icon-btn"
                 title={s.newFolder}
-                onClick={() => createRootItem(true)}
+                onClick={() =>
+                  setInlineEdit({
+                    kind: "create-dir",
+                    parentPath: rootTargetKey,
+                  })
+                }
               >
                 <FolderPlus size={14} />
               </button>
-              <button
-                className="icon-btn"
-                title={s.refresh}
-                onClick={onWorkspaceChanged}
-              >
-                <RefreshCw size={14} />
-              </button>
             </>
+          )}
+          {hasActiveWorkspace && (
+            <button
+              className="icon-btn"
+              title={s.refresh}
+              onClick={() => {
+                if (isCollabGuest) {
+                  void collabApi.status();
+                } else {
+                  onWorkspaceChanged();
+                }
+              }}
+            >
+              <RefreshCw size={14} />
+            </button>
           )}
         </div>
       </div>
 
-      {!workspacePath ? (
+      {collab?.active && (
+        <div className="collab-ws-banner">
+          <Users size={12} color="var(--green)" />
+          <span>
+            {collab.mode === "host"
+              ? isRu
+                ? `Общий доступ · ${collab.participants.length} чел.`
+                : `Sharing · ${collab.participants.length} online`
+              : canEditCollab
+              ? isRu
+                ? `Общий Workspace (${collab.participants.length})`
+                : `Shared Workspace (${collab.participants.length})`
+              : isRu
+              ? `Общий Workspace (Только чтение)`
+              : `Shared Workspace (Read-Only)`}
+          </span>
+        </div>
+      )}
+
+      {!hasActiveWorkspace ? (
         <div className="empty-sidebar">
           <p>{s.explorerEmpty}</p>
           <button className="primary-btn" onClick={onOpenFolder}>
@@ -471,21 +904,56 @@ export function FileTree({
         </div>
       ) : (
         <div className="tree-scroll">
+          {isCreatingAtRoot && (
+            <InlineInputRow
+              depth={0}
+              isDir={inlineEdit.kind === "create-dir"}
+              initialValue=""
+              placeholder={
+                inlineEdit.kind === "create-dir"
+                  ? isRu
+                    ? "Имя новой папки..."
+                    : "New folder name..."
+                  : isRu
+                  ? "Имя файла (напр. index.ts)..."
+                  : "File name (e.g. index.ts)..."
+              }
+              busy={inlineBusy}
+              onSubmit={(v) => void handleSubmitInline(v)}
+              onCancel={() => setInlineEdit(null)}
+            />
+          )}
+
           {loading && entries.length === 0 ? (
             <div className="tree-loading">{s.loadingWorkspace}</div>
+          ) : entries.length === 0 && !isCreatingAtRoot ? (
+            <div className="empty-sidebar" style={{ padding: "18px 12px" }}>
+              <p style={{ margin: 0, fontSize: 12 }}>
+                {isRu ? "Папка пуста" : "Empty folder"}
+              </p>
+            </div>
           ) : (
             entries.map((entry) => (
               <TreeNode
                 key={entry.path}
                 entry={entry}
                 depth={0}
-                workspacePath={workspacePath}
+                isCollabGuest={isCollabGuest}
+                canEditCollab={canEditCollab}
+                collabChildrenMap={collabTree?.childrenMap}
+                workspacePath={workspacePath ?? ""}
                 activeFilePath={activeFilePath}
                 gitMap={gitMap}
                 refreshToken={refreshToken}
                 settings={settings}
-                onOpenFile={onOpenFile}
+                inlineEdit={inlineEdit}
+                inlineBusy={inlineBusy}
+                onStartInline={setInlineEdit}
+                onSubmitInline={(v) => void handleSubmitInline(v)}
+                onCancelInline={() => setInlineEdit(null)}
+                onOpenFile={handleOpenItem}
                 onRequestMove={(item) => void openMoveDialog(item)}
+                onRequestDelete={setDeleteTarget}
                 onSetWorkspacePath={onSetWorkspacePath}
                 onNotify={onNotify}
                 onChanged={onWorkspaceChanged}
@@ -495,14 +963,74 @@ export function FileTree({
         </div>
       )}
 
+      {deleteTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !deletingBusy && setDeleteTarget(null)}
+        >
+          <div
+            className="idea-modal"
+            style={{ maxWidth: 380 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="idea-modal-header">
+              <div className="idea-modal-title">
+                <Trash2 size={15} color="var(--red)" />
+                <span>
+                  {isRu ? "Подтверждение удаления" : "Confirm Delete"}
+                </span>
+              </div>
+              <button
+                className="icon-btn"
+                disabled={deletingBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="idea-modal-body">
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+                {isRu
+                  ? `Удалить «${deleteTarget.name}»${
+                      deleteTarget.isDir ? " и всё его содержимое" : ""
+                    }?`
+                  : `Delete "${deleteTarget.name}"${
+                      deleteTarget.isDir ? " and all its contents" : ""
+                    }?`}
+              </p>
+            </div>
+            <div className="idea-modal-footer">
+              <button
+                className="secondary-btn"
+                disabled={deletingBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                {isRu ? "Отмена" : "Cancel"}
+              </button>
+              <button
+                className="danger-btn"
+                disabled={deletingBusy}
+                onClick={() => void confirmDelete()}
+              >
+                <Trash2 size={13} />
+                <span>{isRu ? "Удалить" : "Delete"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {moveTarget && (
-        <div className="modal-backdrop" onClick={() => !movingBusy && setMoveTarget(null)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => !movingBusy && setMoveTarget(null)}
+        >
           <div className="idea-modal" onClick={(e) => e.stopPropagation()}>
             <div className="idea-modal-header">
               <div className="idea-modal-title">
                 <FolderInput size={16} color="var(--accent)" />
                 <span>
-                  {settings.language === "ru"
+                  {isRu
                     ? `Переместить «${moveTarget.name}»`
                     : `Move "${moveTarget.name}"`}
                 </span>
@@ -519,11 +1047,7 @@ export function FileTree({
               <input
                 type="text"
                 className="setting-text-input"
-                placeholder={
-                  settings.language === "ru"
-                    ? "Поиск папки..."
-                    : "Filter folders..."
-                }
+                placeholder={isRu ? "Поиск папки..." : "Filter folders..."}
                 value={moveFilter}
                 onChange={(e) => setMoveFilter(e.target.value)}
               />
@@ -534,7 +1058,7 @@ export function FileTree({
                   )
                   .map((d) => (
                     <button
-                      key={d.path}
+                      key={d.path || "__root__"}
                       className="quick-open-item"
                       disabled={movingBusy}
                       onClick={() => void executeMove(d.path)}
@@ -549,7 +1073,11 @@ export function FileTree({
                   type="text"
                   className="setting-text-input"
                   placeholder={
-                    settings.language === "ru"
+                    isCollabGuest
+                      ? isRu
+                        ? "Относительный путь папки (пусто = корень)..."
+                        : "Relative target folder (empty = root)..."
+                      : isRu
                       ? "Или введите путь целевой папки..."
                       : "Or enter target folder path..."
                   }
@@ -558,10 +1086,10 @@ export function FileTree({
                 />
                 <button
                   className="primary-btn"
-                  disabled={movingBusy || !moveCustomDest.trim()}
+                  disabled={movingBusy || (!isCollabGuest && !moveCustomDest.trim())}
                   onClick={() => void executeMove(moveCustomDest)}
                 >
-                  {settings.language === "ru" ? "Переместить" : "Move"}
+                  {isRu ? "Переместить" : "Move"}
                 </button>
               </div>
             </div>
