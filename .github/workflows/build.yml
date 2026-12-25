@@ -595,3 +595,158 @@ jobs:
         with:
           files: dist-android/*.apk
           generate_release_notes: true
+
+  notify_telegram:
+    needs: [build, android]
+    if: >-
+      ${{
+        !cancelled() &&
+        (startsWith(github.ref, 'refs/tags/v') ||
+         startsWith(github.ref, 'refs/tags/desktop-v') ||
+         startsWith(github.ref, 'refs/tags/mobile-v')) &&
+        (needs.build.result == 'success' || needs.android.result == 'success')
+      }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Post Full Changelog to Telegram Channel
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DESKTOP_RESULT: ${{ needs.build.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+
+          bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not bot_token or not chat_id:
+              print("WARNING: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID secret is not set; skipping Telegram notification.")
+              sys.exit(0)
+
+          ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
+          repo = os.environ.get("GITHUB_REPOSITORY", "kekih/velox-ide").strip()
+          desktop_res = os.environ.get("DESKTOP_RESULT", "")
+          android_res = os.environ.get("ANDROID_RESULT", "")
+
+          with open("package.json", "r", encoding="utf-8") as f:
+              pkg_version = str(json.load(f).get("version", "")).strip()
+
+          tag_version = re.sub(r"^(?:desktop-|mobile-|android-)?v?", "", ref_name)
+          target_version = tag_version or pkg_version
+
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              changelog = f.read()
+
+          pattern = re.compile(
+              rf"^## \[{re.escape(target_version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          if not match and pkg_version:
+              match = re.search(
+                  rf"^## \[{re.escape(pkg_version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                  changelog,
+                  re.MULTILINE | re.DOTALL,
+              )
+          if not match:
+              match = re.search(
+                  r"^## \[[^\]]+\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                  changelog,
+                  re.MULTILINE | re.DOTALL,
+              )
+
+          raw_body = match.group(1).strip() if match else f"Released {ref_name}"
+
+          def md_to_tg_html(text: str) -> str:
+              out_lines = []
+              for raw_line in text.splitlines():
+                  line = html.escape(raw_line, quote=False)
+                  line = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", line)
+                  line = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", line)
+                  line = re.sub(r"\*\*([^*\n]+)\*\*", r"<b>\1</b>", line)
+                  stripped = line.lstrip()
+                  indent = len(line) - len(stripped)
+                  if stripped.startswith("### "):
+                      heading = stripped[4:].strip()
+                      out_lines.append(f"\n<b>▸ {heading}</b>")
+                  elif stripped.startswith("- "):
+                      prefix = "  " if indent >= 2 else ""
+                      out_lines.append(f"{prefix}• {stripped[2:]}")
+                  else:
+                      out_lines.append(line)
+              return "\n".join(out_lines).strip()
+
+          platforms = []
+          if desktop_res == "success":
+              platforms.append("🖥 PC (Windows &amp; Linux)")
+          if android_res == "success":
+              platforms.append("📱 Android 15+ (arm64)")
+          platform_line = " | ".join(platforms) if platforms else html.escape(ref_name)
+
+          release_url = f"https://github.com/{repo}/releases/tag/{ref_name}"
+          header = (
+              f"🚀 <b>Velox IDE v{html.escape(target_version)}</b> (<code>{html.escape(ref_name)}</code>)\n"
+              f"📦 Платформа: {platform_line}\n"
+              f"🔗 <a href=\"{html.escape(release_url)}\">GitHub Release &amp; Скачать</a>\n\n"
+              f"📋 <b>Полный Changelog:</b>\n"
+          )
+
+          full_text = header + md_to_tg_html(raw_body)
+
+          MAX_LEN = 3900
+          chunks = []
+          current = ""
+          for line in full_text.splitlines():
+              candidate = f"{current}\n{line}" if current else line
+              if len(candidate) > MAX_LEN:
+                  if current:
+                      chunks.append(current)
+                      current = ""
+                  while len(line) > MAX_LEN:
+                      chunks.append(line[:MAX_LEN])
+                      line = line[MAX_LEN:]
+                  current = line
+              else:
+                  current = candidate
+          if current:
+              chunks.append(current)
+
+          api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+          total = len(chunks)
+          for idx, chunk in enumerate(chunks, start=1):
+              text = chunk if total == 1 else f"{chunk}\n\n<i>({idx}/{total})</i>"
+              payload = json.dumps(
+                  {
+                      "chat_id": chat_id,
+                      "text": text,
+                      "parse_mode": "HTML",
+                      "disable_web_page_preview": True,
+                  }
+              ).encode("utf-8")
+              req = urllib.request.Request(
+                  api_url,
+                  data=payload,
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = resp.read().decode("utf-8", errors="replace")
+                      print(f"Telegram chunk {idx}/{total} sent: {body}")
+              except urllib.error.HTTPError as e:
+                  err_body = e.read().decode("utf-8", errors="replace")
+                  print(f"ERROR sending Telegram message ({e.code}): {err_body}")
+                  sys.exit(1)
+          PY

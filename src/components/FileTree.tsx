@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   File as FileGlyph,
+  FileArchive,
   FilePlus,
   Folder,
   FolderInput,
@@ -39,6 +40,7 @@ interface FileTreeProps {
   onOpenFolder: () => void;
   onSetWorkspacePath?: (path: string) => void;
   onEntryMoved?: (oldPath: string, newPath: string) => void;
+  onDecompileJar?: (jarPath: string) => void;
   onNotify: (msg: string) => void;
   onWorkspaceChanged: () => void;
 }
@@ -166,6 +168,7 @@ interface TreeNodeProps {
   onRequestMove: (entry: FileEntry) => void;
   onRequestDelete: (entry: FileEntry) => void;
   onSetWorkspacePath?: (path: string) => void;
+  onDecompileJar?: (jarPath: string) => void;
   onNotify: (msg: string) => void;
   onChanged: () => void;
 }
@@ -190,6 +193,7 @@ function TreeNode({
   onRequestMove,
   onRequestDelete,
   onSetWorkspacePath,
+  onDecompileJar,
   onNotify,
   onChanged,
 }: TreeNodeProps) {
@@ -237,6 +241,14 @@ function TreeNode({
 
   const toggle = async () => {
     if (!entry.isDir) {
+      if (
+        !isCollabGuest &&
+        onDecompileJar &&
+        entry.name.toLowerCase().endsWith(".jar")
+      ) {
+        onDecompileJar(entry.path);
+        return;
+      }
       onOpenFile(entry.path);
       return;
     }
@@ -371,6 +383,25 @@ function TreeNode({
                 )}
               </>
             )}
+            {!entry.isDir &&
+              !isCollabGuest &&
+              onDecompileJar &&
+              entry.name.toLowerCase().endsWith(".jar") && (
+                <button
+                  className="icon-mini-btn"
+                  title={
+                    settings.language === "ru"
+                      ? "Декомпилировать .jar в workspace"
+                      : "Decompile .jar into Workspace"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDecompileJar(entry.path);
+                  }}
+                >
+                  <FileArchive size={12} color="var(--accent)" />
+                </button>
+              )}
             <button
               className="icon-mini-btn"
               title={
@@ -461,6 +492,7 @@ function TreeNode({
                 onRequestMove={onRequestMove}
                 onRequestDelete={onRequestDelete}
                 onSetWorkspacePath={onSetWorkspacePath}
+                onDecompileJar={onDecompileJar}
                 onNotify={onNotify}
                 onChanged={onChanged}
               />
@@ -558,6 +590,7 @@ export function FileTree({
   onOpenFolder,
   onSetWorkspacePath,
   onEntryMoved,
+  onDecompileJar,
   onNotify,
   onWorkspaceChanged,
 }: FileTreeProps) {
@@ -955,6 +988,7 @@ export function FileTree({
                 onRequestMove={(item) => void openMoveDialog(item)}
                 onRequestDelete={setDeleteTarget}
                 onSetWorkspacePath={onSetWorkspacePath}
+                onDecompileJar={onDecompileJar}
                 onNotify={onNotify}
                 onChanged={onWorkspaceChanged}
               />

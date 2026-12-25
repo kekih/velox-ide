@@ -14,6 +14,7 @@ import type {
   GithubDevicePollResult,
   GithubIssueItem,
   GithubRepoItem,
+  JarDecompileResult,
   JavaProjectInfo,
   LinuxConfig,
   LinuxExecResult,
@@ -38,6 +39,25 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
     directory: true,
     multiple: false,
     title: "Open Project Folder",
+  });
+  if (typeof selected === "string") {
+    return selected.replace(/\\/g, "/");
+  }
+  return null;
+}
+
+export async function pickJarFile(): Promise<string | null> {
+  if (isVeloxWebClient()) return null;
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "Select .jar Archive to Decompile",
+    filters: [
+      {
+        name: "Java Archives (.jar)",
+        extensions: ["jar", "zip"],
+      },
+    ],
   });
   if (typeof selected === "string") {
     return selected.replace(/\\/g, "/");
@@ -264,6 +284,23 @@ export const javaApi = {
     javaHomeOverride?: string | null;
   }) => invoke<string>("java_run_action", args),
   stopRun: (runId: string) => invoke<void>("java_stop_run", { runId }),
+  decompileSupported: () => invoke<boolean>("java_decompile_supported"),
+  decompileJar: (args: {
+    workspacePath: string;
+    jarPath: string;
+    outputDir?: string | null;
+    engine?: "auto" | "vineflower" | "cfr" | string;
+    extractResources?: boolean;
+    javaHomeOverride?: string | null;
+  }) =>
+    invoke<JarDecompileResult>("java_decompile_jar", {
+      workspacePath: args.workspacePath,
+      jarPath: args.jarPath,
+      outputDir: args.outputDir ?? null,
+      engine: args.engine ?? "auto",
+      extractResources: args.extractResources ?? true,
+      javaHomeOverride: args.javaHomeOverride ?? null,
+    }),
 };
 
 export const pythonApi = {

@@ -94,6 +94,8 @@ pub fn run() {
             java::java_create_project,
             java::java_run_action,
             java::java_stop_run,
+            java::java_decompile_supported,
+            java::java_decompile_jar,
             python::python_inspect_project,
             python::python_create_project,
             python::python_run_action,

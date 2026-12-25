@@ -54,6 +54,7 @@ import {
   NewJavaProjectModal,
   SearchEverywhereModal,
 } from "./components/IdeaModals";
+import { JarDecompileModal } from "./components/JarDecompileModal";
 import { IdeaToolbar } from "./components/IdeaToolbar";
 import { MavenGradlePanel } from "./components/MavenGradlePanel";
 import { McpPanel } from "./components/McpPanel";
@@ -219,6 +220,9 @@ export function App() {
   const [newClassModalOpen, setNewClassModalOpen] = useState(false);
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
   const [searchEverywhereOpen, setSearchEverywhereOpen] = useState(false);
+  const [jarDecompileSupported, setJarDecompileSupported] = useState(false);
+  const [jarDecompileOpen, setJarDecompileOpen] = useState(false);
+  const [jarDecompilePath, setJarDecompilePath] = useState<string | null>(null);
 
   const [pythonInfo, setPythonInfo] = useState<PythonProjectInfo | null>(null);
   const [selectedPyConfigId, setSelectedPyConfigId] = useState<string>("");
@@ -493,6 +497,13 @@ export function App() {
       .isSupported()
       .then((ok) => setLinuxSupported(ok))
       .catch(() => {});
+
+    if (!isVeloxWebClient()) {
+      void javaApi
+        .decompileSupported()
+        .then((ok) => setJarDecompileSupported(ok))
+        .catch(() => {});
+    }
 
     void fsApi
       .isMobilePlatform()
@@ -2884,6 +2895,14 @@ export function App() {
             collab={collabSnapshot}
             onOpenFile={(p) => void openFileTab(p)}
             onOpenCollabFile={(rel) => void openTaggedCollabFile(rel)}
+            onDecompileJar={
+              jarDecompileSupported && !isAndroidNative
+                ? (jarPath) => {
+                    setJarDecompilePath(jarPath);
+                    setJarDecompileOpen(true);
+                  }
+                : undefined
+            }
             onOpenFolder={() => void handleOpenFolder()}
             onSetWorkspacePath={(dir) => {
               setWorkspacePath(dir);
@@ -2964,6 +2983,14 @@ export function App() {
             }
             onOpenFile={(p, line) => void openFileTab(p, line)}
             onOpenNewProject={() => setNewProjectModalOpen(true)}
+            onDecompileJar={
+              jarDecompileSupported && !isAndroidNative
+                ? () => {
+                    setJarDecompilePath(null);
+                    setJarDecompileOpen(true);
+                  }
+                : undefined
+            }
           />
         )}
         {sidebarView === "python" && (
@@ -3044,6 +3071,7 @@ export function App() {
             activeTab={activeTab}
             problems={allProblems}
             settings={settings}
+            jarDecompileSupported={jarDecompileSupported && !isAndroidNative}
             connectedMcpServers={connectedMcpServers}
             pendingAttachments={pendingAiAttachments}
             onConsumeAttachments={() => setPendingAiAttachments([])}
@@ -4712,6 +4740,26 @@ export function App() {
         visible={collabSnapshot.active && showCollabPointers}
         language={settings.language}
       />
+
+      {jarDecompileSupported && !isAndroidNative && (
+        <JarDecompileModal
+          open={jarDecompileOpen}
+          workspacePath={workspacePath}
+          initialJarPath={jarDecompilePath}
+          javaHomeOverride={settings.javaHome}
+          language={settings.language}
+          onClose={() => setJarDecompileOpen(false)}
+          onCompleted={(res) => {
+            handleWorkspaceChanged();
+            notify(
+              settings.language === "ru"
+                ? `Декомпилировано ${res.decompiledFiles} .java файлов в ${res.outputDir}`
+                : `Decompiled ${res.decompiledFiles} .java files into ${res.outputDir}`
+            );
+          }}
+          onOpenFile={(p) => void openFileTab(p)}
+        />
+      )}
     </div>
   );
 }

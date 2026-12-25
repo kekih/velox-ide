@@ -984,3 +984,476 @@ pub fn java_stop_run(state: State<'_, JavaRunState>, run_id: String) -> Result<(
     }
     Ok(())
 }
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JarDecompileResult {
+    pub output_dir: String,
+    pub engine_used: String,
+    pub total_classes: usize,
+    pub decompiled_files: usize,
+    pub extracted_resources: usize,
+    pub java_version: String,
+    pub elapsed_ms: u64,
+    pub sample_files: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JarDecompileProgressEvent {
+    stage: String,
+    progress: u8,
+    message: String,
+}
+
+#[tauri::command]
+pub fn java_decompile_supported() -> bool {
+    !cfg!(target_os = "android")
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn java_decompile_jar(
+    _app: AppHandle,
+    _proxy: State<'_, crate::proxy::ProxyState>,
+    _workspace_path: String,
+    _jar_path: String,
+    _output_dir: Option<String>,
+    _engine: Option<String>,
+    _extract_resources: Option<bool>,
+    _java_home_override: Option<String>,
+) -> Result<JarDecompileResult, String> {
+    Err("Full .jar decompilation is only available on Desktop (PC).".to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+const VINEFLOWER_VERSION: &str = "1.12.0";
+#[cfg(not(target_os = "android"))]
+const VINEFLOWER_URL: &str =
+    "https://github.com/Vineflower/vineflower/releases/download/1.12.0/vineflower-1.12.0.jar";
+#[cfg(not(target_os = "android"))]
+const CFR_VERSION: &str = "0.152";
+#[cfg(not(target_os = "android"))]
+const CFR_URL: &str =
+    "https://github.com/leibnitz27/cfr/releases/download/0.152/cfr-0.152.jar";
+
+#[cfg(not(target_os = "android"))]
+fn parse_java_major_version(ver_text: &str) -> u32 {
+    for token in ver_text.split(|c: char| c.is_whitespace() || c == '"') {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(first) = trimmed.split(|c: char| c == '.' || c == '-' || c == '_').next() {
+            if let Ok(num) = first.parse::<u32>() {
+                if num == 1 {
+                    if let Some(second) = trimmed
+                        .split(|c: char| c == '.' || c == '-' || c == '_')
+                        .nth(1)
+                    {
+                        if let Ok(m) = second.parse::<u32>() {
+                            return m;
+                        }
+                    }
+                }
+                if num >= 8 && num <= 99 {
+                    return num;
+                }
+            }
+        }
+    }
+    0
+}
+
+#[cfg(not(target_os = "android"))]
+fn resolve_decompile_output_dir(
+    workspace_path: &str,
+    jar_path: &Path,
+    output_dir: Option<&str>,
+) -> Result<PathBuf, String> {
+    let ws = Path::new(workspace_path);
+    if !ws.is_dir() {
+        return Err("Open a workspace folder before decompiling a .jar archive.".to_string());
+    }
+    let stem = jar_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("decompiled-jar");
+
+    let custom = output_dir.map(|s| s.trim()).unwrap_or("");
+    let candidate = if custom.is_empty() {
+        ws.join(format!("{stem}-sources"))
+    } else {
+        let p = Path::new(custom);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            ws.join(p)
+        }
+    };
+    Ok(candidate)
+}
+
+#[cfg(not(target_os = "android"))]
+async fn ensure_decompiler_jar(
+    app: &AppHandle,
+    proxy: &crate::proxy::ProxyState,
+    use_vineflower: bool,
+) -> Result<PathBuf, String> {
+    use futures_util::StreamExt;
+    use std::io::Write;
+    use tauri::Manager;
+
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to locate app data directory: {e}"))?;
+    let tools_dir = app_data.join("tools");
+    fs::create_dir_all(&tools_dir)
+        .map_err(|e| format!("Failed to create tools directory: {e}"))?;
+
+    let (file_name, url, label) = if use_vineflower {
+        (
+            format!("vineflower-{VINEFLOWER_VERSION}.jar"),
+            VINEFLOWER_URL,
+            format!("Vineflower {VINEFLOWER_VERSION}"),
+        )
+    } else {
+        (
+            format!("cfr-{CFR_VERSION}.jar"),
+            CFR_URL,
+            format!("CFR {CFR_VERSION}"),
+        )
+    };
+
+    let dest = tools_dir.join(&file_name);
+    if dest.is_file() && fs::metadata(&dest).map(|m| m.len() > 250_000).unwrap_or(false) {
+        return Ok(dest);
+    }
+
+    let _ = app.emit(
+        "jar-decompile-progress",
+        JarDecompileProgressEvent {
+            stage: "downloading".to_string(),
+            progress: 12,
+            message: format!("Downloading {label}..."),
+        },
+    );
+
+    let client = proxy.build_client(
+        crate::proxy::ProxyScope::Updater,
+        std::time::Duration::from_secs(240),
+    )?;
+    let resp = client
+        .get(url)
+        .header("User-Agent", "velox-ide-decompiler")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download {label}: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Failed to download {label}: HTTP {}",
+            resp.status()
+        ));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let tmp = tools_dir.join(format!("{file_name}.part"));
+    let mut file =
+        fs::File::create(&tmp).map_err(|e| format!("Failed to create temp tool file: {e}"))?;
+
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u8 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Download interrupted: {e}"))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("Failed to write decompiler jar: {e}"))?;
+        downloaded += chunk.len() as u64;
+        if total > 0 {
+            let raw_pct = ((downloaded as f64 / total as f64) * 35.0) as u8;
+            let pct = 12u8.saturating_add(raw_pct.min(35));
+            if pct >= last_pct + 4 || downloaded == total {
+                last_pct = pct;
+                let mb_done = downloaded as f64 / (1024.0 * 1024.0);
+                let mb_tot = total as f64 / (1024.0 * 1024.0);
+                let _ = app.emit(
+                    "jar-decompile-progress",
+                    JarDecompileProgressEvent {
+                        stage: "downloading".to_string(),
+                        progress: pct,
+                        message: format!("Downloading {label}: {mb_done:.1} / {mb_tot:.1} MB"),
+                    },
+                );
+            }
+        }
+    }
+    file.flush()
+        .map_err(|e| format!("Failed to flush decompiler jar: {e}"))?;
+    drop(file);
+
+    if dest.exists() {
+        let _ = fs::remove_file(&dest);
+    }
+    fs::rename(&tmp, &dest).map_err(|e| format!("Failed to finalize decompiler jar: {e}"))?;
+    Ok(dest)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub async fn java_decompile_jar(
+    app: AppHandle,
+    proxy: State<'_, crate::proxy::ProxyState>,
+    workspace_path: String,
+    jar_path: String,
+    output_dir: Option<String>,
+    engine: Option<String>,
+    extract_resources: Option<bool>,
+    java_home_override: Option<String>,
+) -> Result<JarDecompileResult, String> {
+    let started = std::time::Instant::now();
+    let jar = PathBuf::from(jar_path.trim());
+    if !jar.is_file() {
+        return Err(format!("JAR file not found: {}", jar_path.trim()));
+    }
+
+    let out_dir = resolve_decompile_output_dir(&workspace_path, &jar, output_dir.as_deref())?;
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("Failed to create output folder {}: {e}", out_dir.display()))?;
+
+    let java_bin = resolve_tool("java", java_home_override.as_deref()).ok_or_else(|| {
+        "Java Runtime (java) was not found in PATH or JAVA_HOME. Install JDK 17+ or configure JAVA_HOME in Settings.".to_string()
+    })?;
+    let java_ver_raw = probe_version(&java_bin, &["-version"], java_home_override.as_deref())
+        .ok_or_else(|| "Failed to query `java -version`.".to_string())?;
+    let java_major = parse_java_major_version(&java_ver_raw);
+
+    let requested_engine = engine
+        .as_deref()
+        .unwrap_or("auto")
+        .trim()
+        .to_lowercase();
+    let use_vineflower = match requested_engine.as_str() {
+        "cfr" => false,
+        "vineflower" => {
+            if java_major > 0 && java_major < 17 {
+                return Err(format!(
+                    "Vineflower {VINEFLOWER_VERSION} requires Java 17+, but detected Java {java_major}. Switch engine to CFR 0.152 or upgrade JDK."
+                ));
+            }
+            true
+        }
+        _ => java_major == 0 || java_major >= 17,
+    };
+
+    let engine_label = if use_vineflower {
+        format!("vineflower-{VINEFLOWER_VERSION}")
+    } else {
+        format!("cfr-{CFR_VERSION}")
+    };
+
+    let _ = app.emit(
+        "jar-decompile-progress",
+        JarDecompileProgressEvent {
+            stage: "inspect".to_string(),
+            progress: 5,
+            message: format!(
+                "Inspecting {}...",
+                jar.file_name().and_then(|s| s.to_str()).unwrap_or("archive.jar")
+            ),
+        },
+    );
+
+    let do_extract_resources = extract_resources.unwrap_or(true);
+    let jar_clone = jar.clone();
+    let out_clone = out_dir.clone();
+    let (total_classes, extracted_resources) = tokio::task::spawn_blocking(move || -> Result<(usize, usize), String> {
+        let f = fs::File::open(&jar_clone)
+            .map_err(|e| format!("Failed to open JAR archive: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(f).map_err(|e| format!("Invalid JAR/ZIP archive: {e}"))?;
+
+        let mut classes = 0usize;
+        let mut resources = 0usize;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Failed reading archive entry: {e}"))?;
+            let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let is_class = rel_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("class"))
+                .unwrap_or(false);
+
+            if entry.is_dir() {
+                continue;
+            }
+            if is_class {
+                classes += 1;
+                continue;
+            }
+            if do_extract_resources {
+                let target_file = out_clone.join(&rel_path);
+                if let Some(parent) = target_file.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if let Ok(mut dest) = fs::File::create(&target_file) {
+                    if std::io::copy(&mut entry, &mut dest).is_ok() {
+                        resources += 1;
+                    }
+                }
+            }
+        }
+        Ok((classes, resources))
+    })
+    .await
+    .map_err(|e| format!("Archive inspection task failed: {e}"))??;
+
+    let decompiler_jar = ensure_decompiler_jar(&app, &proxy, use_vineflower).await?;
+
+    let _ = app.emit(
+        "jar-decompile-progress",
+        JarDecompileProgressEvent {
+            stage: "decompiling".to_string(),
+            progress: 52,
+            message: format!(
+                "Decompiling {total_classes} class(es) with {engine_label}..."
+            ),
+        },
+    );
+
+    let jar_exec = jar.clone();
+    let out_exec = out_dir.clone();
+    let decompiler_exec = decompiler_jar.clone();
+    let jh_exec = java_home_override.clone();
+
+    let (cmd_ok, stderr_tail) = tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
+        let mut command = Command::new(&java_bin);
+        if use_vineflower {
+            command
+                .arg("-Xmx2G")
+                .arg("-jar")
+                .arg(&decompiler_exec)
+                .arg("--folder")
+                .arg(&jar_exec)
+                .arg(&out_exec);
+        } else {
+            command
+                .arg("-Xmx2G")
+                .arg("-jar")
+                .arg(&decompiler_exec)
+                .arg(&jar_exec)
+                .arg("--outputdir")
+                .arg(&out_exec)
+                .arg("--silent")
+                .arg("true");
+        }
+
+        if let Some(jh) = jh_exec.as_deref() {
+            let trimmed = jh.trim();
+            if !trimmed.is_empty() {
+                command.env("JAVA_HOME", trimmed);
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            command.creation_flags(0x0800_0000);
+        }
+
+        let output = command
+            .output()
+            .map_err(|e| format!("Failed to start decompiler process: {e}"))?;
+        let stderr_str = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let combined = if !stderr_str.is_empty() {
+            stderr_str
+        } else {
+            stdout_str
+        };
+        Ok((output.status.success(), combined))
+    })
+    .await
+    .map_err(|e| format!("Decompiler execution failed: {e}"))??;
+
+    let _ = app.emit(
+        "jar-decompile-progress",
+        JarDecompileProgressEvent {
+            stage: "collecting".to_string(),
+            progress: 92,
+            message: "Indexing decompiled sources...".to_string(),
+        },
+    );
+
+    let out_walk = out_dir.clone();
+    let (decompiled_files, sample_files) = tokio::task::spawn_blocking(move || {
+        let mut java_count = 0usize;
+        let mut samples = Vec::new();
+        for entry in WalkBuilder::new(&out_walk)
+            .hidden(false)
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false)
+            .build()
+            .flatten()
+        {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("java"))
+                .unwrap_or(false)
+            {
+                java_count += 1;
+                if samples.len() < 15 {
+                    let norm = normalize_path(p);
+                    samples.push(norm);
+                }
+            }
+        }
+        (java_count, samples)
+    })
+    .await
+    .map_err(|e| format!("Source indexing failed: {e}"))?;
+
+    if !cmd_ok && decompiled_files == 0 && total_classes > 0 {
+        return Err(if stderr_tail.is_empty() {
+            format!("{engine_label} exited with an error before producing .java files.")
+        } else {
+            format!("{engine_label} failed: {stderr_tail}")
+        });
+    }
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let out_norm = normalize_path(&out_dir);
+
+    let _ = app.emit(
+        "jar-decompile-progress",
+        JarDecompileProgressEvent {
+            stage: "done".to_string(),
+            progress: 100,
+            message: format!(
+                "Done in {:.1}s: {decompiled_files} .java, {extracted_resources} resources -> {out_norm}",
+                elapsed_ms as f64 / 1000.0
+            ),
+        },
+    );
+
+    Ok(JarDecompileResult {
+        output_dir: out_norm,
+        engine_used: engine_label,
+        total_classes,
+        decompiled_files,
+        extracted_resources,
+        java_version: java_ver_raw,
+        elapsed_ms,
+        sample_files,
+    })
+}

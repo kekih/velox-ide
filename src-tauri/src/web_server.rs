@@ -1011,6 +1011,7 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
         ),
 
         // Java / Python / Android inspectors
+        "java_decompile_supported" => to_json(Ok(false)),
         "java_inspect_project" => to_json(Ok(java::java_inspect_project(
             s_opt(&args, "workspacePath"),
             s_opt(&args, "javaHomeOverride"),

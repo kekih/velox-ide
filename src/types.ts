@@ -658,3 +658,20 @@ export interface LinuxExecResult {
   stderr: string;
   background: boolean;
 }
+
+export interface JarDecompileResult {
+  outputDir: string;
+  engineUsed: string;
+  totalClasses: number;
+  decompiledFiles: number;
+  extractedResources: number;
+  javaVersion: string;
+  elapsedMs: number;
+  sampleFiles: string[];
+}
+
+export interface JarDecompileProgress {
+  stage: string;
+  progress: number;
+  message: string;
+}

@@ -20,7 +20,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { aiApi, fsApi, gitApi, githubApi, linuxApi, mcpApi } from "../api/tauri";
+import { aiApi, fsApi, gitApi, githubApi, javaApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
   EditorTab,
   GithubAuthStatus,
@@ -36,6 +36,7 @@ interface AiPanelProps {
   activeTab: EditorTab | null;
   problems: LspDiagnosticItem[];
   settings: VeloxSettings;
+  jarDecompileSupported?: boolean;
   connectedMcpServers: McpServerSnapshot[];
   pendingAttachments: Array<{ label: string; content: string }>;
   onConsumeAttachments: () => void;
@@ -543,6 +544,38 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "decompile_jar",
+      description:
+        "PC-only: Completely decompile a Java .jar archive (all .class files -> readable .java source files + resources) into a subfolder inside the active workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          jarPath: {
+            type: "string",
+            description: "Path to the .jar file (absolute or relative to workspace).",
+          },
+          outputDir: {
+            type: "string",
+            description:
+              "Target folder name inside workspace (optional, defaults to <jar_name>-sources).",
+          },
+          engine: {
+            type: "string",
+            enum: ["auto", "vineflower", "cfr"],
+            description: "Decompiler engine (auto uses Vineflower 1.12.0 on JDK 17+ or CFR 0.152).",
+          },
+          extractResources: {
+            type: "boolean",
+            description: "Extract non-class resources like plugin.yml and configs (default true).",
+          },
+        },
+        required: ["jarPath"],
+      },
+    },
+  },
 ];
 
 function resolveWorkspacePath(workspacePath: string | null, rawPath: string): string {
@@ -557,6 +590,7 @@ export function AiPanel({
   activeTab,
   problems,
   settings,
+  jarDecompileSupported = false,
   connectedMcpServers,
   pendingAttachments,
   onConsumeAttachments,
@@ -1014,6 +1048,31 @@ export function AiPanel({
           .map((e) => `${e.isDir ? "[DIR]" : "[FILE]"} ${e.name}`)
           .join("\n");
       }
+      if (name === "decompile_jar") {
+        if (!jarDecompileSupported) {
+          return "Full .jar decompilation is only supported on PC (Desktop).";
+        }
+        if (!workspacePath) {
+          return "No workspace folder open.";
+        }
+        const resolvedJar = resolveWorkspacePath(
+          workspacePath,
+          String(args.jarPath ?? "")
+        );
+        const res = await javaApi.decompileJar({
+          workspacePath,
+          jarPath: resolvedJar,
+          outputDir: args.outputDir ? String(args.outputDir) : null,
+          engine: args.engine ? String(args.engine) : "auto",
+          extractResources:
+            args.extractResources === undefined
+              ? true
+              : Boolean(args.extractResources),
+          javaHomeOverride: settings.javaHome || null,
+        });
+        onWorkspaceChanged?.();
+        return JSON.stringify(res, null, 2);
+      }
 
       // Route MCP tools: mcp__<serverId>__<toolName>
       if (name.startsWith("mcp__")) {
@@ -1140,7 +1199,10 @@ export function AiPanel({
         },
       }))
     );
-    return mode === "agent" ? [...BUILTIN_TOOLS, ...mcpTools] : [];
+    const builtin = jarDecompileSupported
+      ? BUILTIN_TOOLS
+      : BUILTIN_TOOLS.filter((t) => t.function.name !== "decompile_jar");
+    return mode === "agent" ? [...builtin, ...mcpTools] : [];
   };
 
   const runAgentTurns = async (

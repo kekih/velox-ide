@@ -4,6 +4,16 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.5] - 2026-12-25
+
+### Added
+- **Full `.jar` Decompilation into Workspace (PC-Only) ([java.rs](src-tauri/src/java.rs), [JarDecompileModal.tsx](src/components/JarDecompileModal.tsx), [FileTree.tsx](src/components/FileTree.tsx), [MavenGradlePanel.tsx](src/components/MavenGradlePanel.tsx), [AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Added full Java bytecode decompilation (`java_decompile_jar`, strictly gated on Desktop/PC via `java_decompile_supported`) supporting both **Vineflower 1.12.0** (JDK 17+) and **CFR 0.152** (JDK 8+) with automatic decompiler selection, on-demand proxy-aware download into `<app_data_dir>/tools/`, and live `jar-decompile-progress` updates.
+  - Safely extracts all non-`.class` resources (`plugin.yml`, `.json`, configs, `META-INF`, assets) via pure-Rust `zip` with ZipSlip protection alongside all decompiled `.java` sources straight into a chosen workspace folder (`<jar_name>-sources` by default) and automatically refreshes the Explorer tree.
+  - Accessible directly by clicking any `.jar` file (or its archive action icon) in Explorer, via the Decompile `.jar` button in the Maven/Gradle panel, or via the PC-only `decompile_jar` AI Agent tool.
+- **Telegram Channel Full Release Changelog Notifications ([build.yml](.github/workflows/build.yml)):**
+  - Added a dedicated `notify_telegram` job after Desktop (`desktop-v*`) and Android (`mobile-v*`) release builds that parses the full matching version section from `CHANGELOG.md`, converts formatting to Telegram HTML, chunks messages cleanly without truncating long changelogs, and posts directly to the configured channel using `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` GitHub Actions secrets.
+
 ## [0.6.4] - 2026-12-25
 
 ### Fixed

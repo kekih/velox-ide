@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   CheckCircle2,
+  FileArchive,
   FlaskConical,
   Hammer,
   Package,
@@ -22,6 +23,7 @@ interface MavenGradlePanelProps {
   onRunClass: (fqn: string, isTest: boolean) => void;
   onOpenFile: (path: string, line?: number) => void;
   onOpenNewProject: () => void;
+  onDecompileJar?: () => void;
 }
 
 const MAVEN_GOALS = ["clean", "validate", "compile", "test", "package", "verify"];
@@ -37,6 +39,7 @@ export function MavenGradlePanel({
   onRunClass,
   onOpenFile,
   onOpenNewProject,
+  onDecompileJar,
 }: MavenGradlePanelProps) {
   const s = getStrings(language);
   const [customTask, setCustomTask] = useState("");
@@ -73,6 +76,19 @@ export function MavenGradlePanel({
           {javaInfo?.projectName ?? "Workspace"}
         </span>
         <div className="sidebar-actions">
+          {onDecompileJar && (
+            <button
+              className="icon-btn"
+              onClick={onDecompileJar}
+              title={
+                language === "ru"
+                  ? "Декомпилировать .jar в workspace"
+                  : "Decompile .jar to Workspace"
+              }
+            >
+              <FileArchive size={14} />
+            </button>
+          )}
           <button
             className="icon-btn"
             onClick={onRefresh}
