@@ -30,6 +30,7 @@ interface MobileHeaderProps {
   sidebarOpen: boolean;
   javaRunning: boolean;
   aiRunning?: boolean;
+  linuxSupported?: boolean;
   onToggleSidebar: () => void;
   onOpenQuickOpen: () => void;
   onSave: () => void;
@@ -38,6 +39,7 @@ interface MobileHeaderProps {
   onOpenProjects: () => void;
   onRunJava: () => void;
   onToggleTerminal: () => void;
+  onOpenLinuxTerminal?: () => void;
 }
 
 export function MobileHeader({
@@ -49,6 +51,7 @@ export function MobileHeader({
   sidebarOpen,
   javaRunning,
   aiRunning,
+  linuxSupported,
   onToggleSidebar,
   onOpenQuickOpen,
   onSave,
@@ -57,6 +60,7 @@ export function MobileHeader({
   onOpenProjects,
   onRunJava,
   onToggleTerminal,
+  onOpenLinuxTerminal,
 }: MobileHeaderProps) {
   const s = getStrings(language);
   const wsName = workspacePath
@@ -119,6 +123,21 @@ export function MobileHeader({
         >
           <Terminal size={17} />
         </button>
+
+        {linuxSupported && onOpenLinuxTerminal && (
+          <button
+            className="mobile-linux-btn"
+            onClick={onOpenLinuxTerminal}
+            title={
+              language === "ru"
+                ? "Терминал Linux-контейнера (Debian/Ubuntu)"
+                : "Open Linux Container Terminal"
+            }
+          >
+            <Terminal size={13} />
+            <span>Linux</span>
+          </button>
+        )}
 
         <button
           className={`mobile-icon-btn ${aiRunning ? "ai-bg-active" : ""}`}

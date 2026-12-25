@@ -65,6 +65,7 @@ interface SettingsViewProps {
   onUpdateSettings: (next: VeloxSettings) => void;
   onOpenWorkspace?: (path: string) => void;
   onOpenFile?: (path: string) => void;
+  onOpenLinuxTerminal?: () => void;
   onWorkspaceChanged?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -169,6 +170,7 @@ export function SettingsView({
   onUpdateSettings,
   onOpenWorkspace,
   onOpenFile,
+  onOpenLinuxTerminal,
   onWorkspaceChanged,
   onNotify,
 }: SettingsViewProps) {
@@ -2001,6 +2003,7 @@ export function SettingsView({
                 workspacePath={workspacePath}
                 onOpenWorkspace={onOpenWorkspace}
                 onOpenFile={onOpenFile}
+                onOpenLinuxTerminal={onOpenLinuxTerminal}
                 onNotify={onNotify}
               />
             )}

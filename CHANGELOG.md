@@ -4,6 +4,18 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] - 2026-12-25
+
+### Fixed
+- **PRoot Command Execution on Android (`proot error: unknown option '--'`) ([linux.rs](src-tauri/src/linux.rs)):**
+  - Removed the invalid `--` separator before the guest shell path (`termux/proot` passes `/bin/bash -c ...` directly after PRoot flags), updated `--link2symlink --sysvipc`, and added `/dev/shm` bind mounting so `apt-get`, builds, and servers run inside Debian/Ubuntu containers without CLI errors.
+- **GitHub Repository List Cards Squashed Vertically on Desktop & Mobile ([styles.css](src/styles.css)):**
+  - Added `flex-shrink: 0` to `.github-repo-card` and `.lsp-server-card` so scrollable flex lists never vertically compress cards or clip repo titles and action buttons (`Clone` / `Open` / `Delete`) on either Windows/Linux or Android.
+
+### Added
+- **1-Tap Linux Container Terminal Button on Phones ([MobileToolbar.tsx](src/components/MobileToolbar.tsx), [LinuxSettingsTab.tsx](src/components/LinuxSettingsTab.tsx), [App.tsx](src/App.tsx)):**
+  - Added a dedicated **`Linux`** terminal button right in the phone header (`MobileHeader`) and **"Терминал Linux" / "В интерактивный терминал"** buttons in **Settings → Linux** to open/focus an interactive Debian/Ubuntu shell tab in one tap.
+
 ## [0.6.2] - 2026-12-24
 
 ### Fixed

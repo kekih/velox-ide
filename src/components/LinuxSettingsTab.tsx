@@ -34,6 +34,7 @@ interface LinuxSettingsTabProps {
   workspacePath?: string | null;
   onOpenWorkspace?: (path: string) => void;
   onOpenFile?: (path: string) => void;
+  onOpenLinuxTerminal?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -62,6 +63,7 @@ export function LinuxSettingsTab({
   workspacePath,
   onOpenWorkspace,
   onOpenFile,
+  onOpenLinuxTerminal,
   onNotify,
 }: LinuxSettingsTabProps) {
   const isRu = language === "ru";
@@ -287,10 +289,18 @@ export function LinuxSettingsTab({
               : "Full ARM64 Linux container on your phone: apt packages, builds, local hosting, internet/DNS, VPN, proxy, root password, and full AI Agent access."}
           </p>
         </div>
-        <button className="secondary-btn" onClick={() => void refresh()}>
-          <RefreshCw size={13} />
-          <span>{isRu ? "Обновить" : "Refresh"}</span>
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {onOpenLinuxTerminal && (
+            <button className="primary-btn" onClick={onOpenLinuxTerminal}>
+              <Terminal size={13} />
+              <span>{isRu ? "Терминал Linux" : "Linux Terminal"}</span>
+            </button>
+          )}
+          <button className="secondary-btn" onClick={() => void refresh()}>
+            <RefreshCw size={13} />
+            <span>{isRu ? "Обновить" : "Refresh"}</span>
+          </button>
+        </div>
       </div>
 
       {/* PRoot runtime diagnostic */}
@@ -796,7 +806,13 @@ export function LinuxSettingsTab({
                 ? `Консоль и хостинг (${activeDistro.toUpperCase()})`
                 : `Container Runner & Hosting (${activeDistro.toUpperCase()})`}
             </strong>
-            <div style={{ display: "flex", gap: 6 }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {onOpenLinuxTerminal && (
+                <button className="primary-btn mini" onClick={onOpenLinuxTerminal}>
+                  <Terminal size={12} />
+                  <span>{isRu ? "В интерактивный терминал" : "Open Shell"}</span>
+                </button>
+              )}
               <button
                 className="secondary-btn mini"
                 onClick={() =>

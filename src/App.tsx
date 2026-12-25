@@ -3463,6 +3463,7 @@ export function App() {
           sidebarOpen={sidebarOpen}
           javaRunning={javaRunning}
           aiRunning={aiRunning}
+          linuxSupported={linuxSupported}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenQuickOpen={() => {
             if (workspacePath) {
@@ -3493,6 +3494,18 @@ export function App() {
           onToggleTerminal={() => {
             setBottomPanelMode("terminal");
             setBottomPanelOpen((v) => !v);
+          }}
+          onOpenLinuxTerminal={() => {
+            const existing = terminalTabs.find(
+              (t) => t.shellOverride === "linux" && !t.exited
+            );
+            if (existing) {
+              setActiveTerminalId(existing.id);
+              setBottomPanelMode("terminal");
+              setBottomPanelOpen(true);
+            } else {
+              addLinuxTerminalTab();
+            }
           }}
         />
       )}
@@ -4180,6 +4193,18 @@ export function App() {
                   }}
                   onWorkspaceChanged={handleWorkspaceChanged}
                   onOpenFile={(p) => void openFileTab(p)}
+                  onOpenLinuxTerminal={() => {
+                    const existing = terminalTabs.find(
+                      (t) => t.shellOverride === "linux" && !t.exited
+                    );
+                    if (existing) {
+                      setActiveTerminalId(existing.id);
+                      setBottomPanelMode("terminal");
+                      setBottomPanelOpen(true);
+                    } else {
+                      addLinuxTerminalTab();
+                    }
+                  }}
                   onNotify={notify}
                 />
               ) : activeTab.kind === "guides" ? (

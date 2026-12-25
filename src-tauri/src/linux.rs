@@ -915,8 +915,11 @@ fn prepare_proot_command(
     cwd: Option<&str>,
     workspace_path: Option<&str>,
 ) -> Result<Command, String> {
-    let tmp_dir = linux_base_dir(app)?.join("tmp");
+    let base_dir = linux_base_dir(app)?;
+    let tmp_dir = base_dir.join("tmp");
+    let shm_dir = base_dir.join("shm");
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("Failed creating PRoot tmp dir: {e}"))?;
+    let _ = fs::create_dir_all(&shm_dir);
 
     let _ = apply_rootfs_config(rootfs, distro, cfg, proxy_state);
 
@@ -937,10 +940,12 @@ fn prepare_proot_command(
 
     let rootfs_str = rootfs.to_string_lossy().to_string();
     let tmp_bind = format!("{}:/tmp", tmp_dir.to_string_lossy());
+    let shm_bind = format!("{}:/dev/shm", shm_dir.to_string_lossy());
 
     cmd.args([
         "-0",
-        "-l",
+        "--link2symlink",
+        "--sysvipc",
         "-r",
         &rootfs_str,
         "-w",
@@ -953,6 +958,8 @@ fn prepare_proot_command(
         "/sys",
         "-b",
         &tmp_bind,
+        "-b",
+        &shm_bind,
     ]);
 
     if cfg.mount_workspace {
@@ -981,7 +988,8 @@ fn prepare_proot_command(
          {command}"
     );
 
-    cmd.args(["--", shell_bin, "-c", &wrapped]);
+    // Termux PRoot takes guest binary directly after PRoot options (no `--` separator)
+    cmd.args([shell_bin, "-c", &wrapped]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
 }
