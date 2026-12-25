@@ -2891,6 +2891,7 @@ export function App() {
             }
             gitFiles={gitStatus?.files ?? []}
             refreshToken={refreshToken}
+            isMobile={isMobileLayout}
             settings={settings}
             collab={collabSnapshot}
             onOpenFile={(p) => void openFileTab(p)}
@@ -3578,7 +3579,13 @@ export function App() {
           javaRunning={javaRunning}
           aiRunning={aiRunning}
           linuxSupported={linuxSupported}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleSidebar={() =>
+            setSidebarOpen((v) => {
+              const next = !v;
+              if (next) setRefreshToken((t) => t + 1);
+              return next;
+            })
+          }
           onOpenQuickOpen={() => {
             if (workspacePath || (collabSnapshot.active && collabSnapshot.mode === "guest")) {
               if (workspacePath) void refreshWorkspaceIndex();

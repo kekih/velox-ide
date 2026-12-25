@@ -4,6 +4,17 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.7] - 2026-12-25
+
+### Fixed (Mobile / Android 15+)
+- **Single Action Dropdown in Mobile Explorer ([FileTree.tsx](src/components/FileTree.tsx), [styles.css](src/styles.css), [App.tsx](src/App.tsx)):**
+  - Replaced the 4 header icon buttons (`Choose Folder`, `Create File`, `Create Folder`, `Refresh List`) on phones (`isMobile`) with a single `⋮` menu button that opens a dropdown list containing all 4 actions cleanly.
+- **File & Folder Creation Saving on Android ([FileTree.tsx](src/components/FileTree.tsx), [styles.css](src/styles.css)):**
+  - Fixed a mobile bug where tapping Confirm after typing a filename could fail on Android WebView IME composition/viewport resize while Cancel (`✕`) worked; added a dedicated top-aligned Mobile modal dialog reading directly from input DOM ref (`Save` / `Cancel`) so creating files, folders, and renaming works reliably above the soft keyboard.
+- **Files Moved via System File Manager ("Проводник") Visible & Auto-Refreshed in Workspace ([build.yml](.github/workflows/build.yml), [FileTree.tsx](src/components/FileTree.tsx), [MobileToolbar.tsx](src/components/MobileToolbar.tsx), [App.tsx](src/App.tsx)):**
+  - Added Android `MANAGE_EXTERNAL_STORAGE` / legacy external storage permissions and `hasAllFilesAccess()` / `requestAllFilesAccess()` bridge (with a one-tap grant banner inside `MobileProjectsModal`) so files copied or moved from Android File Manager into workspace folders are visible to `fs::read_dir`.
+  - Added automatic workspace tree refresh on `velox-app-resumed`, `focus`, `visibilitychange`, drawer open, and folder re-expansion (`TreeNode.toggle()`), ensuring newly added/moved files appear immediately.
+
 ## [0.6.6] - 2026-12-25
 
 ### Added

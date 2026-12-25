@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FolderPlus,
   Minus,
+  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
@@ -33,6 +34,7 @@ interface FileTreeProps {
   activeFilePath: string | null;
   gitFiles: GitFileStatus[];
   refreshToken: number;
+  isMobile?: boolean;
   settings: VeloxSettings;
   collab?: CollabSnapshot;
   onOpenFile: (path: string) => void;
@@ -85,9 +87,9 @@ function InlineInputRow({
   }, [initialValue, isDir]);
 
   const commit = () => {
-    const clean = val.trim();
+    const raw = inputRef.current?.value ?? val;
+    const clean = raw.trim();
     if (!clean || busy) {
-      onCancel();
       return;
     }
     onSubmit(clean);
@@ -128,7 +130,7 @@ function InlineInputRow({
         type="button"
         className="tree-inline-btn ok"
         title="OK"
-        disabled={busy || !val.trim()}
+        disabled={busy}
         onMouseDown={(e) => e.preventDefault()}
         onClick={commit}
       >
@@ -254,7 +256,7 @@ function TreeNode({
     }
     const next = !expanded;
     setExpanded(next);
-    if (!isCollabGuest && next && diskChildren.length === 0) {
+    if (!isCollabGuest && next) {
       await loadChildren();
     }
   };
@@ -583,6 +585,7 @@ export function FileTree({
   activeFilePath,
   gitFiles,
   refreshToken,
+  isMobile = false,
   settings,
   collab,
   onOpenFile,
@@ -606,6 +609,12 @@ export function FileTree({
 
   const [diskEntries, setDiskEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [localRefreshTick, setLocalRefreshTick] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const [mobileModalVal, setMobileModalVal] = useState("");
+  const [mobileModalErr, setMobileModalErr] = useState("");
+  const mobileModalInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
   const [inlineBusy, setInlineBusy] = useState(false);
@@ -637,7 +646,51 @@ export function FileTree({
 
   useEffect(() => {
     void loadRoot();
-  }, [loadRoot, refreshToken]);
+  }, [loadRoot, refreshToken, localRefreshTick]);
+
+  useEffect(() => {
+    if (isCollabGuest || !workspacePath) return;
+    const triggerRefresh = () => {
+      void loadRoot();
+      setLocalRefreshTick((t) => t + 1);
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") triggerRefresh();
+    };
+    window.addEventListener("focus", triggerRefresh);
+    window.addEventListener("velox-app-resumed", triggerRefresh);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", triggerRefresh);
+      window.removeEventListener("velox-app-resumed", triggerRefresh);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [isCollabGuest, workspacePath, loadRoot]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onDocDown = (e: PointerEvent) => {
+      if (
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(e.target as Node)
+      ) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDocDown);
+    return () => document.removeEventListener("pointerdown", onDocDown);
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    if (!isMobile || !inlineEdit) return;
+    const initial =
+      inlineEdit.kind === "rename" ? inlineEdit.entry.name : "";
+    setMobileModalVal(initial);
+    setMobileModalErr("");
+    window.setTimeout(() => {
+      mobileModalInputRef.current?.focus();
+    }, 40);
+  }, [isMobile, inlineEdit]);
 
   const collabTree = useMemo(() => {
     if (!isCollabGuest || !collab) return null;
@@ -708,12 +761,16 @@ export function FileTree({
           const target = `${inlineEdit.parentPath.replace(/\/+$/, "")}/${cleanName}`;
           await fsApi.createFile(target);
           setInlineEdit(null);
+          await loadRoot();
+          setLocalRefreshTick((t) => t + 1);
           onWorkspaceChanged();
           onOpenFile(target);
         } else if (inlineEdit.kind === "create-dir") {
           const target = `${inlineEdit.parentPath.replace(/\/+$/, "")}/${cleanName}`;
           await fsApi.createDirectory(target);
           setInlineEdit(null);
+          await loadRoot();
+          setLocalRefreshTick((t) => t + 1);
           onWorkspaceChanged();
         } else if (inlineEdit.kind === "rename") {
           const entry = inlineEdit.entry;
@@ -725,11 +782,14 @@ export function FileTree({
           const target = `${parent}/${cleanName}`;
           await fsApi.renameEntry(entry.path, target);
           setInlineEdit(null);
+          await loadRoot();
+          setLocalRefreshTick((t) => t + 1);
           onEntryMoved?.(entry.path, target);
           onWorkspaceChanged();
         }
       }
     } catch (err) {
+      setMobileModalErr(String(err));
       onNotify(String(err));
     } finally {
       setInlineBusy(false);
@@ -820,6 +880,8 @@ export function FileTree({
         const newPath = await fsApi.moveEntry(moveTarget.path, destDir.trim());
         const oldPath = moveTarget.path;
         setMoveTarget(null);
+        await loadRoot();
+        setLocalRefreshTick((t) => t + 1);
         onEntryMoved?.(oldPath, newPath);
         onWorkspaceChanged();
         onNotify(
@@ -836,6 +898,7 @@ export function FileTree({
   };
 
   const isCreatingAtRoot =
+    !isMobile &&
     inlineEdit &&
     (inlineEdit.kind === "create-file" || inlineEdit.kind === "create-dir") &&
     inlineEdit.parentPath === rootTargetKey;
@@ -850,61 +913,154 @@ export function FileTree({
           {isCollabGuest ? "COLLAB" : s.explorerTitle} · {folderTitle}
         </span>
         <div className="sidebar-actions">
-          {!isCollabGuest && (
-            <button
-              className="icon-btn"
-              title={
-                isRu
-                  ? "Сменить рабочую папку..."
-                  : "Change Workspace Folder..."
-              }
-              onClick={onOpenFolder}
-            >
-              <FolderOpen size={14} />
-            </button>
-          )}
-          {canCreateRoot && (
+          {isMobile ? (
+            <div className="tree-mobile-menu-wrap" ref={mobileMenuRef}>
+              <button
+                type="button"
+                className="icon-btn"
+                title={isRu ? "Действия" : "Actions"}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+              >
+                <MoreVertical size={15} />
+              </button>
+              {mobileMenuOpen && (
+                <div className="tree-mobile-menu">
+                  {!isCollabGuest && (
+                    <button
+                      type="button"
+                      className="tree-mobile-menu-item"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenFolder();
+                      }}
+                    >
+                      <FolderOpen size={14} color="var(--accent)" />
+                      <span>
+                        {isRu ? "Выбрать папку" : "Choose Folder"}
+                      </span>
+                    </button>
+                  )}
+                  {canCreateRoot && (
+                    <>
+                      <button
+                        type="button"
+                        className="tree-mobile-menu-item"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setInlineEdit({
+                            kind: "create-file",
+                            parentPath: rootTargetKey,
+                          });
+                        }}
+                      >
+                        <FilePlus size={14} color="var(--green)" />
+                        <span>
+                          {isRu ? "Создать файл" : "Create File"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="tree-mobile-menu-item"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setInlineEdit({
+                            kind: "create-dir",
+                            parentPath: rootTargetKey,
+                          });
+                        }}
+                      >
+                        <FolderPlus size={14} color="var(--accent)" />
+                        <span>
+                          {isRu ? "Создать папку" : "Create Folder"}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  {hasActiveWorkspace && (
+                    <button
+                      type="button"
+                      className="tree-mobile-menu-item"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        if (isCollabGuest) {
+                          void collabApi.status();
+                        } else {
+                          void loadRoot();
+                          setLocalRefreshTick((t) => t + 1);
+                          onWorkspaceChanged();
+                        }
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>
+                        {isRu ? "Обновить список" : "Refresh List"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
             <>
-              <button
-                className="icon-btn"
-                title={s.newFile}
-                onClick={() =>
-                  setInlineEdit({
-                    kind: "create-file",
-                    parentPath: rootTargetKey,
-                  })
-                }
-              >
-                <FilePlus size={14} />
-              </button>
-              <button
-                className="icon-btn"
-                title={s.newFolder}
-                onClick={() =>
-                  setInlineEdit({
-                    kind: "create-dir",
-                    parentPath: rootTargetKey,
-                  })
-                }
-              >
-                <FolderPlus size={14} />
-              </button>
+              {!isCollabGuest && (
+                <button
+                  className="icon-btn"
+                  title={
+                    isRu
+                      ? "Сменить рабочую папку..."
+                      : "Change Workspace Folder..."
+                  }
+                  onClick={onOpenFolder}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              )}
+              {canCreateRoot && (
+                <>
+                  <button
+                    className="icon-btn"
+                    title={s.newFile}
+                    onClick={() =>
+                      setInlineEdit({
+                        kind: "create-file",
+                        parentPath: rootTargetKey,
+                      })
+                    }
+                  >
+                    <FilePlus size={14} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title={s.newFolder}
+                    onClick={() =>
+                      setInlineEdit({
+                        kind: "create-dir",
+                        parentPath: rootTargetKey,
+                      })
+                    }
+                  >
+                    <FolderPlus size={14} />
+                  </button>
+                </>
+              )}
+              {hasActiveWorkspace && (
+                <button
+                  className="icon-btn"
+                  title={s.refresh}
+                  onClick={() => {
+                    if (isCollabGuest) {
+                      void collabApi.status();
+                    } else {
+                      void loadRoot();
+                      setLocalRefreshTick((t) => t + 1);
+                      onWorkspaceChanged();
+                    }
+                  }}
+                >
+                  <RefreshCw size={14} />
+                </button>
+              )}
             </>
-          )}
-          {hasActiveWorkspace && (
-            <button
-              className="icon-btn"
-              title={s.refresh}
-              onClick={() => {
-                if (isCollabGuest) {
-                  void collabApi.status();
-                } else {
-                  onWorkspaceChanged();
-                }
-              }}
-            >
-              <RefreshCw size={14} />
-            </button>
           )}
         </div>
       </div>
@@ -977,9 +1133,9 @@ export function FileTree({
                 workspacePath={workspacePath ?? ""}
                 activeFilePath={activeFilePath}
                 gitMap={gitMap}
-                refreshToken={refreshToken}
+                refreshToken={refreshToken + localRefreshTick}
                 settings={settings}
-                inlineEdit={inlineEdit}
+                inlineEdit={isMobile ? null : inlineEdit}
                 inlineBusy={inlineBusy}
                 onStartInline={setInlineEdit}
                 onSubmitInline={(v) => void handleSubmitInline(v)}
@@ -1127,6 +1283,122 @@ export function FileTree({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {isMobile && inlineEdit && (
+        <div
+          className="modal-backdrop mobile-top"
+          onClick={() => !inlineBusy && setInlineEdit(null)}
+        >
+          <div className="idea-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="idea-modal-header">
+              <div className="idea-modal-title">
+                {inlineEdit.kind === "create-dir" ? (
+                  <FolderPlus size={16} color="var(--accent)" />
+                ) : inlineEdit.kind === "rename" ? (
+                  <Pencil size={16} color="var(--accent)" />
+                ) : (
+                  <FilePlus size={16} color="var(--green)" />
+                )}
+                <span>
+                  {inlineEdit.kind === "create-dir"
+                    ? isRu
+                      ? "Новая папка"
+                      : "New Folder"
+                    : inlineEdit.kind === "rename"
+                    ? isRu
+                      ? `Переименовать «${inlineEdit.entry.name}»`
+                      : `Rename "${inlineEdit.entry.name}"`
+                    : isRu
+                    ? "Новый файл"
+                    : "New File"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={inlineBusy}
+                onClick={() => setInlineEdit(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const raw = (
+                  mobileModalInputRef.current?.value ?? mobileModalVal
+                ).trim();
+                if (!raw) {
+                  setMobileModalErr(
+                    isRu ? "Введите название" : "Enter a name"
+                  );
+                  return;
+                }
+                void handleSubmitInline(raw);
+              }}
+            >
+              <div className="idea-modal-body">
+                <input
+                  ref={mobileModalInputRef}
+                  type="text"
+                  className="setting-text-input"
+                  value={mobileModalVal}
+                  disabled={inlineBusy}
+                  onChange={(e) => {
+                    setMobileModalVal(e.target.value);
+                    if (mobileModalErr) setMobileModalErr("");
+                  }}
+                  placeholder={
+                    inlineEdit.kind === "create-dir"
+                      ? isRu
+                        ? "Например: src/utils"
+                        : "e.g. src/utils"
+                      : isRu
+                      ? "Например: main.py или index.ts"
+                      : "e.g. main.py or index.ts"
+                  }
+                />
+                {inlineEdit.kind !== "rename" && (
+                  <small style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                    → {inlineEdit.parentPath || workspacePath || "/"}
+                  </small>
+                )}
+                {mobileModalErr && (
+                  <div style={{ color: "#f87171", fontSize: 12 }}>
+                    {mobileModalErr}
+                  </div>
+                )}
+              </div>
+              <div className="idea-modal-footer">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={inlineBusy}
+                  onClick={() => setInlineEdit(null)}
+                >
+                  {isRu ? "Отмена" : "Cancel"}
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={inlineBusy}
+                >
+                  <Check size={14} />
+                  <span>
+                    {inlineBusy
+                      ? isRu
+                        ? "Сохранение..."
+                        : "Saving..."
+                      : isRu
+                      ? "Сохранить"
+                      : "Save"}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

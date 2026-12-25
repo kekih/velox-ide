@@ -3255,6 +3255,48 @@ button:disabled {
   background: var(--bg-elevated, var(--bg-panel)) !important;
 }
 
+.tree-mobile-menu-wrap {
+  position: relative;
+}
+
+.tree-mobile-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 190px;
+  padding: 5px;
+  border-radius: var(--ui-radius);
+  background: var(--bg-elevated, var(--bg-panel));
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tree-mobile-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.tree-mobile-menu-item:active,
+.tree-mobile-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.modal-backdrop.mobile-top {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
 .ide-shell.is-mobile .welcome-screen {
   justify-content: flex-start;
   padding: 16px 14px 28px;

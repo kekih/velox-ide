@@ -174,9 +174,15 @@ jobs:
           if "REQUEST_INSTALL_PACKAGES" not in m:
               m = m.replace(
                   "<application",
-                  '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application',
+                  '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+                  '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n'
+                  '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n'
+                  '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n'
+                  '    <application',
                   1,
               )
+          if 'android:requestLegacyExternalStorage' not in m:
+              m = m.replace("<application", '<application android:requestLegacyExternalStorage="true"', 1)
           if 'android:usesCleartextTraffic' not in m:
               m = m.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
           if 'android:windowSoftInputMode' not in m:
@@ -222,6 +228,7 @@ jobs:
                   "import android.net.Uri",
                   "import android.os.Build",
                   "import android.os.Bundle",
+                  "import android.os.Environment",
                   "import android.os.Handler",
                   "import android.os.Looper",
                   "import android.provider.Settings",
@@ -263,6 +270,34 @@ jobs:
                   "    @JavascriptInterface",
                   "    fun startGithubAuth(authUrl: String) {",
                   "      runOnUiThread { openGithubAuthDialog(authUrl) }",
+                  "    }",
+                  "",
+                  "    @JavascriptInterface",
+                  "    fun hasAllFilesAccess(): Boolean {",
+                  "      return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {",
+                  "        Environment.isExternalStorageManager()",
+                  "      } else {",
+                  "        true",
+                  "      }",
+                  "    }",
+                  "",
+                  "    @JavascriptInterface",
+                  "    fun requestAllFilesAccess() {",
+                  "      runOnUiThread {",
+                  "        try {",
+                  "          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {",
+                  '            val uri = Uri.parse("package:$packageName")',
+                  "            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri).apply {",
+                  "              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)",
+                  "            }",
+                  "            startActivity(intent)",
+                  "          }",
+                  "        } catch (_: Exception) {",
+                  "          try {",
+                  "            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })",
+                  "          } catch (_: Exception) {}",
+                  "        }",
+                  "      }",
                   "    }",
                   "  }",
                   "",
@@ -454,6 +489,10 @@ jobs:
                   "  override fun onResume() {",
                   "    super.onResume()",
                   "    attachUpdaterBridge()",
+                  "    Handler(Looper.getMainLooper()).postDelayed({",
+                  "      val root = findViewById<View>(android.R.id.content)",
+                  '      findWebView(root)?.evaluateJavascript("window.dispatchEvent(new Event(\'velox-app-resumed\'))", null)',
+                  "    }, 180)",
                   "    val pending = pendingApkPath",
                   "    if (pending != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {",
                   "      Handler(Looper.getMainLooper()).postDelayed({ triggerApkInstall(pending) }, 250)",

@@ -321,7 +321,27 @@ export function MobileProjectsModal({
   const [dirs, setDirs] = useState<FileEntry[]>([]);
   const [newName, setNewName] = useState("");
   const [browseErr, setBrowseErr] = useState<string | null>(null);
+  const [allFilesGranted, setAllFilesGranted] = useState(true);
   const isRu = language === "ru";
+
+  const checkAllFilesPermission = () => {
+    try {
+      const bridge = (
+        window as unknown as {
+          VeloxAndroidUpdater?: {
+            hasAllFilesAccess?: () => boolean;
+          };
+        }
+      ).VeloxAndroidUpdater;
+      if (bridge && typeof bridge.hasAllFilesAccess === "function") {
+        setAllFilesGranted(Boolean(bridge.hasAllFilesAccess()));
+      } else {
+        setAllFilesGranted(true);
+      }
+    } catch {
+      setAllFilesGranted(true);
+    }
+  };
 
   const loadDir = async (dir: string) => {
     setBrowseErr(null);
@@ -339,6 +359,12 @@ export function MobileProjectsModal({
   useEffect(() => {
     if (!open) return;
     setBrowseErr(null);
+    checkAllFilesPermission();
+    const onResume = () => {
+      checkAllFilesPermission();
+      if (browsePath) void loadDir(browsePath);
+    };
+    window.addEventListener("velox-app-resumed", onResume);
     void fsApi
       .getMobileProjectsRoot()
       .then((root) => {
@@ -350,6 +376,9 @@ export function MobileProjectsModal({
       .catch(() => {
         if (workspacePath) void loadDir(workspacePath);
       });
+    return () => {
+      window.removeEventListener("velox-app-resumed", onResume);
+    };
   }, [open, workspacePath]);
 
   if (!open) return null;
@@ -407,6 +436,43 @@ export function MobileProjectsModal({
         </div>
 
         <div className="idea-modal-body">
+          {!allFilesGranted && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid rgba(245, 158, 11, 0.45)",
+                background: "rgba(245, 158, 11, 0.12)",
+                fontSize: "12px",
+              }}
+            >
+              <span>
+                {isRu
+                  ? "Разрешите доступ ко всем файлам, чтобы видеть файлы, добавленные через системный Проводник."
+                  : "Grant All Files Access so files moved via Android Files app appear in workspace folders."}
+              </span>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const bridge = (
+                    window as unknown as {
+                      VeloxAndroidUpdater?: {
+                        requestAllFilesAccess?: () => void;
+                      };
+                    }
+                  ).VeloxAndroidUpdater;
+                  bridge?.requestAllFilesAccess?.();
+                }}
+              >
+                {isRu ? "Разрешить" : "Grant"}
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
             <button className="secondary-btn mini" onClick={goParent}>
               .. ({isRu ? "Наверх" : "Up"})
