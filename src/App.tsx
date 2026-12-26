@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkWebPing,
   isTauriRuntime,
@@ -28,7 +29,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi } from "./api/tauri";
+import { androidApi, collabApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
@@ -43,6 +44,8 @@ import { BuiltInBrowser } from "./components/BuiltInBrowser";
 import { CodeEditor } from "./components/CodeEditor";
 import { CollabPanel } from "./components/CollabPanel";
 import { CollabPointerOverlay } from "./components/CollabPointerOverlay";
+import { ContextMenu, type ContextMenuTargetInfo } from "./components/ContextMenu";
+import { MarkdownPreview } from "./components/MarkdownPreview";
 import { DiffViewer } from "./components/DiffViewer";
 import { FileTree } from "./components/FileTree";
 import { GitPanel } from "./components/GitPanel";
@@ -223,6 +226,14 @@ export function App() {
   const [jarDecompileSupported, setJarDecompileSupported] = useState(false);
   const [jarDecompileOpen, setJarDecompileOpen] = useState(false);
   const [jarDecompilePath, setJarDecompilePath] = useState<string | null>(null);
+  const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTargetInfo | null>(null);
+  const [externalDragHover, setExternalDragHover] = useState(false);
+  const zoomScaleRef = useRef<number>(
+    (() => {
+      const saved = Number(localStorage.getItem("velox.zoomScale") || "1");
+      return Number.isFinite(saved) && saved >= 0.5 && saved <= 2.5 ? saved : 1;
+    })()
+  );
 
   const [pythonInfo, setPythonInfo] = useState<PythonProjectInfo | null>(null);
   const [selectedPyConfigId, setSelectedPyConfigId] = useState<string>("");
@@ -503,6 +514,10 @@ export function App() {
         .decompileSupported()
         .then((ok) => setJarDecompileSupported(ok))
         .catch(() => {});
+    }
+
+    if (Math.abs(zoomScaleRef.current - 1) > 0.01) {
+      void webviewSetZoom(zoomScaleRef.current);
     }
 
     void fsApi
@@ -1314,6 +1329,31 @@ export function App() {
     setActiveTabId(id);
   }, []);
 
+  const openFileTabRef = useRef<
+    (filePath: string, jumpLine?: number, jumpCol?: number) => Promise<void>
+  >(async () => {});
+
+  const changeZoom = useCallback(
+    (deltaOrReset: number | "reset") => {
+      const next =
+        deltaOrReset === "reset"
+          ? 1.0
+          : Math.min(
+              2.5,
+              Math.max(0.5, Math.round((zoomScaleRef.current + deltaOrReset) * 10) / 10)
+            );
+      zoomScaleRef.current = next;
+      localStorage.setItem("velox.zoomScale", String(next));
+      void webviewSetZoom(next);
+      notify(
+        settings.language === "ru"
+          ? `Масштаб IDE: ${Math.round(next * 100)}%`
+          : `IDE Zoom: ${Math.round(next * 100)}%`
+      );
+    },
+    [notify, settings.language]
+  );
+
   const openFileTab = useCallback(
     async (filePath: string, jumpLine?: number, jumpCol?: number) => {
       const normalized = filePath.replace(/\\/g, "/");
@@ -1354,6 +1394,81 @@ export function App() {
     },
     [tabs, notify]
   );
+  openFileTabRef.current = openFileTab;
+
+  const previewFileTab = useCallback(
+    async (filePath: string) => {
+      const normalized = filePath.replace(/\\/g, "/");
+      const existing = tabs.find(
+        (t) => t.kind === "file" && t.path === normalized
+      );
+      if (existing) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === existing.id ? { ...t, htmlViewMode: "preview" } : t
+          )
+        );
+        setActiveTabId(existing.id);
+        return;
+      }
+      try {
+        const content = await fsApi.readFile(normalized);
+        const title = normalized.split("/").pop() || normalized;
+        const newTab: EditorTab = {
+          id: `file:${normalized}`,
+          kind: "file",
+          title,
+          path: normalized,
+          content,
+          savedContent: content,
+          dirty: false,
+          htmlViewMode: "preview",
+        };
+        setTabs((prev) => [...prev, newTab]);
+        setActiveTabId(newTab.id);
+      } catch (err) {
+        notify(String(err));
+      }
+    },
+    [tabs, notify]
+  );
+
+  useEffect(() => {
+    if (!isTauriRuntime() || isVeloxWebClient() || isAndroidNative) return;
+    const preventNativeDrop = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("dragover", preventNativeDrop);
+    window.addEventListener("drop", preventNativeDrop);
+
+    let unlistenDrop: (() => void) | undefined;
+    void getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setExternalDragHover(true);
+        } else if (event.payload.type === "leave") {
+          setExternalDragHover(false);
+        } else if (event.payload.type === "drop") {
+          setExternalDragHover(false);
+          const paths = event.payload.paths ?? [];
+          for (const raw of paths) {
+            const clean = raw.replace(/\\/g, "/");
+            if (!clean) continue;
+            void openFileTabRef.current(clean);
+          }
+        }
+      })
+      .then((fn) => {
+        unlistenDrop = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      window.removeEventListener("dragover", preventNativeDrop);
+      window.removeEventListener("drop", preventNativeDrop);
+      unlistenDrop?.();
+    };
+  }, [isAndroidNative]);
 
   const openTaggedCollabFile = useCallback(
     async (relPath: string) => {
@@ -2659,6 +2774,38 @@ export function App() {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
+      if (
+        !e.altKey &&
+        (e.code === "Equal" ||
+          e.code === "NumpadAdd" ||
+          e.key === "+" ||
+          e.key === "=")
+      ) {
+        e.preventDefault();
+        changeZoom(0.1);
+        return;
+      }
+      if (
+        !e.altKey &&
+        (e.code === "Minus" ||
+          e.code === "NumpadSubtract" ||
+          e.key === "-" ||
+          e.key === "_")
+      ) {
+        e.preventDefault();
+        changeZoom(-0.1);
+        return;
+      }
+      if (
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.code === "Digit0" || e.code === "Numpad0" || e.key === "0")
+      ) {
+        e.preventDefault();
+        changeZoom("reset");
+        return;
+      }
+
       const key = e.key.toLowerCase();
       if (e.key === "F9" && settings.ideMode === "idea") {
         e.preventDefault();
@@ -3461,6 +3608,30 @@ export function App() {
           ? "android-mode"
           : ""
       } ${isMobileLayout ? "is-mobile" : ""}`}
+      onContextMenu={(e) => {
+        if (isAndroidNative) return;
+        e.preventDefault();
+        const el = e.target as HTMLElement | null;
+        const treeRow = el?.closest("[data-ctx-path]") as HTMLElement | null;
+        const selectedText = window.getSelection()?.toString() || "";
+        const activeEl = document.activeElement as HTMLElement | null;
+        const isEditableInput = Boolean(
+          el?.closest("input, textarea, .cm-editor") ||
+            (activeEl &&
+              (activeEl.tagName === "INPUT" ||
+                activeEl.tagName === "TEXTAREA" ||
+                activeEl.isContentEditable))
+        );
+        setContextMenuTarget({
+          x: e.clientX,
+          y: e.clientY,
+          treePath: treeRow?.getAttribute("data-ctx-path") || undefined,
+          treeIsDir: treeRow?.getAttribute("data-ctx-isdir") === "1",
+          treeName: treeRow?.getAttribute("data-ctx-name") || undefined,
+          selectedText: selectedText.trim() ? selectedText : undefined,
+          isEditableInput,
+        });
+      }}
     >
       {webAuthRequired && (
         <div className="velox-web-login-overlay">
@@ -3869,7 +4040,7 @@ export function App() {
                 ))}
 
                 {activeTab?.kind === "file" &&
-                  /\.(html?|svg)$/i.test(activeTab.path) && (
+                  /\.(html?|svg|md|markdown)$/i.test(activeTab.path) && (
                     <div className="html-mode-switcher">
                       {(
                         [
@@ -3892,7 +4063,11 @@ export function App() {
                                 )
                               )
                             }
-                            title="HTML Live Preview Mode"
+                            title={
+                              /\.(md|markdown)$/i.test(activeTab.path)
+                                ? "Markdown Live Preview Mode"
+                                : "HTML Live Preview Mode"
+                            }
                           >
                             {modeId === "preview" && <Eye size={11} />}
                             <span>{lbl}</span>
@@ -4363,7 +4538,7 @@ export function App() {
                   diff={activeTab.content}
                   language={settings.language}
                 />
-              ) : /\.(html?|svg)$/i.test(activeTab.path) &&
+              ) : /\.(html?|svg|md|markdown)$/i.test(activeTab.path) &&
                 (activeTab.htmlViewMode ?? "code") !== "code" ? (
                 <div
                   className={`html-split-container mode-${
@@ -4406,13 +4581,23 @@ export function App() {
                     </div>
                   )}
                   <div className="html-split-preview">
-                    <HtmlPreview
-                      filePath={activeTab.path}
-                      workspacePath={workspacePath}
-                      htmlContent={activeTab.content}
-                      language={settings.language}
-                      onOpenInBrowser={(url, snap) => openBrowserTab(url, snap)}
-                    />
+                    {/\.(md|markdown)$/i.test(activeTab.path) ? (
+                      <MarkdownPreview
+                        filePath={activeTab.path}
+                        content={activeTab.content}
+                        language={settings.language}
+                        onOpenExternal={(url) => openBrowserTab(url)}
+                        onNotify={notify}
+                      />
+                    ) : (
+                      <HtmlPreview
+                        filePath={activeTab.path}
+                        workspacePath={workspacePath}
+                        htmlContent={activeTab.content}
+                        language={settings.language}
+                        onOpenInBrowser={(url, snap) => openBrowserTab(url, snap)}
+                      />
+                    )}
                   </div>
                 </div>
               ) : activeIsAndroidDesignable &&
@@ -4766,6 +4951,104 @@ export function App() {
           }}
           onOpenFile={(p) => void openFileTab(p)}
         />
+      )}
+
+      <ContextMenu
+        target={contextMenuTarget}
+        ideMode={settings.ideMode}
+        language={settings.language}
+        workspacePath={workspacePath}
+        activeTabPath={activeTab?.kind === "file" ? activeTab.path : null}
+        activeIsJava={activeIsJava}
+        activeIsPython={activeIsPython}
+        activeIsAndroidCode={activeIsAndroidCode}
+        jarDecompileSupported={jarDecompileSupported && !isAndroidNative}
+        onClose={() => setContextMenuTarget(null)}
+        onOpenFile={(p) => void openFileTab(p)}
+        onPreviewFile={(p) => void previewFileTab(p)}
+        onDecompileJar={(p) => {
+          setJarDecompilePath(p);
+          setJarDecompileOpen(true);
+        }}
+        onTreeAction={(action, path, isDir, name) => {
+          window.dispatchEvent(
+            new CustomEvent("velox-tree-ctx-action", {
+              detail: { action, path, isDir, name },
+            })
+          );
+        }}
+        onSetWorkspacePath={(dir) => {
+          setWorkspacePath(dir);
+          setTabs((prev) =>
+            prev.filter((t) => t.kind === "settings" || t.kind === "guides")
+          );
+          setActiveTabId(null);
+          setDiagnosticsByFile({});
+          setRefreshToken((t) => t + 1);
+        }}
+        onCreateFileRoot={() => {
+          setSidebarView("explorer");
+          setSidebarOpen(true);
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("velox-tree-ctx-action", {
+                detail: { action: "create-file-root" },
+              })
+            );
+          }, 30);
+        }}
+        onCreateDirRoot={() => {
+          setSidebarView("explorer");
+          setSidebarOpen(true);
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("velox-tree-ctx-action", {
+                detail: { action: "create-dir-root" },
+              })
+            );
+          }, 30);
+        }}
+        onNewJavaClass={() => setNewClassModalOpen(true)}
+        onNewJavaProject={() => setNewProjectModalOpen(true)}
+        onNewPythonFile={() => setNewPyFileOpen(true)}
+        onNewPythonProject={() => setNewPyProjectOpen(true)}
+        onNewAndroidComponent={() => setNewAndroidCompOpen(true)}
+        onNewAndroidProject={() => setNewAndroidProjOpen(true)}
+        onOpenGenerate={() => {
+          if (settings.ideMode === "idea") setGenerateModalOpen(true);
+          else if (settings.ideMode === "pycharm") setPyGenerateOpen(true);
+          else if (settings.ideMode === "android") setAndroidGenOpen(true);
+        }}
+        onOpenQuickOpen={() => {
+          if (workspacePath) void refreshWorkspaceIndex();
+          setQuickOpenVisible(true);
+        }}
+        onToggleTerminal={() => {
+          setBottomPanelMode("terminal");
+          setBottomPanelOpen((v) => !v);
+        }}
+        onOpenSettings={openSettingsTab}
+        onRefreshWorkspace={handleWorkspaceChanged}
+        onZoomChange={changeZoom}
+        onNotify={notify}
+      />
+
+      {externalDragHover && (
+        <div className="external-drop-overlay">
+          <div className="external-drop-card">
+            <FolderOpen size={28} color="var(--accent)" />
+            <strong>
+              {settings.language === "ru"
+                ? "Отпустите файл для открытия в IDE"
+                : "Drop file to open in IDE"}
+            </strong>
+            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              {settings.language === "ru"
+                ? "Файл откроется во вкладке без копирования и перемещения в workspace"
+                : "Opens directly in a tab without moving or copying into workspace"}
+            </span>
+          </div>
+        </div>
       )}
     </div>
   );

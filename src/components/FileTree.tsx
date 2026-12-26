@@ -305,6 +305,9 @@ function TreeNode({
       <div
         className={`tree-row ${isActive ? "active" : ""}`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
+        data-ctx-path={entry.path}
+        data-ctx-isdir={entry.isDir ? "1" : "0"}
+        data-ctx-name={entry.name}
         onClick={() => void toggle()}
         title={entry.path}
       >
@@ -712,6 +715,48 @@ export function FileTree({
     : s.noWorkspace;
 
   const rootTargetKey = isCollabGuest ? "" : workspacePath ?? "";
+
+  useEffect(() => {
+    const onCtxAction = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          action: "create-file" | "create-dir" | "rename" | "move" | "delete" | "create-file-root" | "create-dir-root";
+          path?: string;
+          isDir?: boolean;
+          name?: string;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.action === "create-file-root") {
+        setInlineEdit({ kind: "create-file", parentPath: rootTargetKey });
+        return;
+      }
+      if (detail.action === "create-dir-root") {
+        setInlineEdit({ kind: "create-dir", parentPath: rootTargetKey });
+        return;
+      }
+      if (!detail.path) return;
+      const entryObj: FileEntry = {
+        path: detail.path,
+        isDir: Boolean(detail.isDir),
+        name: detail.name || detail.path.split("/").pop() || detail.path,
+        size: 0,
+      };
+      if (detail.action === "create-file") {
+        setInlineEdit({ kind: "create-file", parentPath: entryObj.path });
+      } else if (detail.action === "create-dir") {
+        setInlineEdit({ kind: "create-dir", parentPath: entryObj.path });
+      } else if (detail.action === "rename") {
+        setInlineEdit({ kind: "rename", entry: entryObj, draft: entryObj.name });
+      } else if (detail.action === "move") {
+        void openMoveDialog(entryObj);
+      } else if (detail.action === "delete") {
+        setDeleteTarget(entryObj);
+      }
+    };
+    window.addEventListener("velox-tree-ctx-action", onCtxAction);
+    return () => window.removeEventListener("velox-tree-ctx-action", onCtxAction);
+  }, [rootTargetKey]);
 
   const handleOpenItem = (p: string) => {
     if (isCollabGuest && onOpenCollabFile) {

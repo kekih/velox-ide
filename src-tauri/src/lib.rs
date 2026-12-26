@@ -28,6 +28,18 @@ use python::PythonRunState;
 use terminal::PtyState;
 use web_server::WebServerState;
 
+#[tauri::command]
+fn webview_set_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<(), String> {
+    let clamped = scale.clamp(0.5, 2.5);
+    #[cfg(not(target_os = "android"))]
+    {
+        window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "android")]
+    let _ = (window, clamped);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -155,6 +167,7 @@ pub fn run() {
             linux::linux_exec,
             linux::linux_stop_exec,
             linux::linux_list_fs,
+            webview_set_zoom,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Velox IDE");

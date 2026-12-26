@@ -4,6 +4,25 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.8] - 2026-12-26
+
+### Added (Desktop / PC)
+- **IDE Zoom Shortcuts (`Ctrl +` / `Ctrl -` / `Ctrl 0`) ([lib.rs](src-tauri/src/lib.rs), [tauri.ts](src/api/tauri.ts), [App.tsx](src/App.tsx)):**
+  - Added native Tauri WebView zoom control (`webview_set_zoom`, 50%–250% range, persisted in `localStorage`) triggered on `Ctrl+Plus`/`Ctrl+=`, `Ctrl+Minus`, and `Ctrl+0` on any keyboard layout (RU/EN).
+- **Custom Velox IDE Right-Click Context Menu ([ContextMenu.tsx](src/components/ContextMenu.tsx), [FileTree.tsx](src/components/FileTree.tsx), [App.tsx](src/App.tsx)):**
+  - Replaced the default WebView browser context menu (`Back / Reload / Save As / Print`) with a dark native IDE context menu tailored to context and active IDE mode (`New File`, `New Folder`, IDEA `New Java Class` / PyCharm `New Python File` / Android `New Component`, `Generate`, `Decompile .jar`, `Preview`, `Rename`, `Move`, `Delete`, `Copy Path`, `Cut/Copy/Paste`, `Terminal`, `Zoom`, `Settings`).
+- **Open External Files via Drag-and-Drop Without Moving Into Workspace ([App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - Added Tauri window `onDragDropEvent` handling on PC so dragging files from Windows Explorer onto Velox IDE opens them directly as editor tabs at their original disk path without copying or moving them into the workspace.
+- **Markdown (`.md` / `.markdown`) Live Preview & Split View ([MarkdownPreview.tsx](src/components/MarkdownPreview.tsx), [App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - Added **`Code | Split | Preview`** tabs and themed Markdown renderer (headings, tables, fenced code blocks, task lists, blockquotes & Obsidian callouts, inline styles, and safe links) for `.md` and `.markdown` files.
+
+### Improved (Desktop / PC UI)
+- **Cleaned Up Mode Toolbars ([IdeaToolbar.tsx](src/components/IdeaToolbar.tsx), [PyCharmToolbar.tsx](src/components/PyCharmToolbar.tsx), [AndroidStudioToolbar.tsx](src/components/AndroidStudioToolbar.tsx)):**
+  - Removed the duplicate mode-switcher pills (`Обычный | IDEA Java | PyCharm | Android Studio`) from the top toolbars, keeping only the unified mode selector pill in the bottom StatusBar.
+  - Grouped right-side refactor, formatting, AI, and settings actions into a single **`Инструменты ▾` (`Tools`)** dropdown button so top toolbar buttons never clip off-screen.
+- **Fixed Generate Modals Item Spacing ([styles.css](src/styles.css)):**
+  - Added missing flex-column spacing and padding styles for `.idea-gen-list`, `.idea-gen-item`, `.idea-gen-card`, and tightened `.quick-open-item` so titles and descriptions in `PyCharm Generate` and `Android Generate` modals no longer stick together.
+
 ## [0.6.7] - 2026-12-25
 
 ### Fixed (Mobile / Android 15+)

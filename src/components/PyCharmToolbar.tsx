@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -5,6 +6,7 @@ import {
   FlaskConical,
   FolderPlus,
   GitBranch,
+  Layers,
   Package,
   Play,
   RefreshCw,
@@ -15,6 +17,7 @@ import {
   Square,
   Terminal as TermIcon,
   Wand2,
+  Wrench,
 } from "lucide-react";
 import type {
   IdeMode,
@@ -85,9 +88,24 @@ export function PyCharmToolbar({
   onOpenGit,
   onOpenAi,
   onOpenSettings,
-  onSwitchMode,
+  onSwitchMode: _onSwitchMode,
 }: PyCharmToolbarProps) {
   const s = getStrings(settings.language);
+  const isRu = settings.language === "ru";
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [toolsOpen]);
+
   const projLabel =
     pythonInfo?.projectName ||
     (workspacePath ? workspacePath.split("/").pop() || workspacePath : s.noWorkspace);
@@ -105,33 +123,6 @@ export function PyCharmToolbar({
           <span className="idea-logo-sq pycharm">PC</span>
           <span className="idea-proj-name">{projLabel}</span>
           <span className="idea-build-badge pycharm">{fwBadge}</span>
-        </div>
-
-        <div className="mode-switcher" title="Switch IDE Mode">
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "standard" ? "active" : ""}`}
-            onClick={() => onSwitchMode("standard")}
-          >
-            {s.modeStandard}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "idea" ? "active" : ""}`}
-            onClick={() => onSwitchMode("idea")}
-          >
-            {s.modeIdea}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "pycharm" ? "active pycharm" : ""}`}
-            onClick={() => onSwitchMode("pycharm")}
-          >
-            {s.modePycharm}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "android" ? "active android" : ""}`}
-            onClick={() => onSwitchMode("android")}
-          >
-            {s.modeAndroid}
-          </button>
         </div>
 
         <button
@@ -251,43 +242,6 @@ export function PyCharmToolbar({
 
       <div className="idea-toolbar-right">
         <button
-          className="idea-text-btn"
-          onClick={onOpenGenerate}
-          disabled={!activeIsPython}
-          title="PyCharm Generate (Alt+Insert): dataclass, __init__, pytest, property"
-        >
-          <Wand2 size={13} />
-          <span>{s.generate}</span>
-        </button>
-
-        <button
-          className="idea-text-btn"
-          onClick={onOrganizeImports}
-          disabled={!activeIsPython}
-          title="Optimize Imports (Ctrl+Alt+O)"
-        >
-          <span>{s.imports}</span>
-        </button>
-
-        <button
-          className="idea-text-btn"
-          onClick={onFormatPython}
-          disabled={!activeIsPython}
-          title="PEP 8 Reformat (Ctrl+Alt+L)"
-        >
-          <span>PEP 8</span>
-        </button>
-
-        <button
-          className="idea-text-btn"
-          onClick={onOpenRename}
-          disabled={!activeIsPython}
-          title="Rename Symbol (Shift+F6)"
-        >
-          <span>{s.renameAction}</span>
-        </button>
-
-        <button
           className="idea-search-btn"
           onClick={onOpenSearchEverywhere}
           title="Search Everywhere (Shift+Shift / Ctrl+Shift+P)"
@@ -296,25 +250,108 @@ export function PyCharmToolbar({
           <span>Shift+Shift</span>
         </button>
 
-        <button
-          className="idea-icon-btn"
-          onClick={onRefreshPython}
-          title="Reload Python Env"
-        >
-          <RefreshCw size={14} />
-        </button>
-
-        <button className="idea-icon-btn" onClick={onOpenAi} title={s.aiTitle}>
-          <Sparkles size={14} />
-        </button>
-
-        <button
-          className="idea-icon-btn"
-          onClick={onOpenSettings}
-          title={s.settingsTooltip}
-        >
-          <Settings size={14} />
-        </button>
+        <div className="toolbar-dropdown-wrap" ref={toolsRef}>
+          <button
+            type="button"
+            className="idea-icon-btn"
+            onClick={() => setToolsOpen((v) => !v)}
+            title={isRu ? "Инструменты и действия" : "Tools & Actions"}
+          >
+            <Wrench size={13} />
+            <span>{isRu ? "Инструменты" : "Tools"}</span>
+            <ChevronDown size={12} />
+          </button>
+          {toolsOpen && (
+            <div className="toolbar-dropdown-menu">
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsPython}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenGenerate();
+                }}
+              >
+                <Wand2 size={13} />
+                <span>{s.generate}</span>
+                <kbd>Alt+Insert</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsPython}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOrganizeImports();
+                }}
+              >
+                <Layers size={13} />
+                <span>{s.imports}</span>
+                <kbd>Ctrl+Alt+O</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsPython}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onFormatPython();
+                }}
+              >
+                <span>PEP 8</span>
+                <kbd>Ctrl+Alt+L</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsPython}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenRename();
+                }}
+              >
+                <span>{s.renameAction}</span>
+                <kbd>Shift+F6</kbd>
+              </button>
+              <div className="velox-ctx-sep" />
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onRefreshPython();
+                }}
+              >
+                <RefreshCw size={13} />
+                <span>{isRu ? "Обновить Python Env" : "Reload Python Env"}</span>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenAi();
+                }}
+              >
+                <Sparkles size={13} />
+                <span>{s.aiTitle}</span>
+                <kbd>Ctrl+Shift+A</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <Settings size={13} />
+                <span>{s.settingsTooltip}</span>
+                <kbd>Ctrl+,</kbd>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

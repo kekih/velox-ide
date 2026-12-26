@@ -30,6 +30,19 @@ import type {
   WebServerStatus,
 } from "../types";
 
+export async function webviewSetZoom(scale: number): Promise<void> {
+  const clamped = Math.min(2.5, Math.max(0.5, scale));
+  if (isVeloxWebClient()) {
+    document.documentElement.style.zoom = String(clamped);
+    return;
+  }
+  try {
+    await invoke<void>("webview_set_zoom", { scale: clamped });
+  } catch {
+    document.documentElement.style.zoom = String(clamped);
+  }
+}
+
 export async function pickWorkspaceFolder(): Promise<string | null> {
   if (isVeloxWebClient()) {
     const manual = window.prompt("Enter folder path on device:");

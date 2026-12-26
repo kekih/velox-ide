@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   ChevronDown,
@@ -5,6 +6,7 @@ import {
   FolderPlus,
   GitBranch,
   Hammer,
+  Layers,
   Play,
   RefreshCw,
   Search,
@@ -14,6 +16,7 @@ import {
   Square,
   Terminal as TermIcon,
   Wand2,
+  Wrench,
 } from "lucide-react";
 import type {
   AndroidProjectInfo,
@@ -88,10 +91,24 @@ export function AndroidStudioToolbar({
   onOpenGit,
   onOpenAi,
   onOpenSettings,
-  onSwitchMode,
+  onSwitchMode: _onSwitchMode,
 }: AndroidStudioToolbarProps) {
   const s = getStrings(settings.language);
   const isRu = settings.language === "ru";
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [toolsOpen]);
+
   const projLabel =
     androidInfo?.projectName ||
     (workspacePath ? workspacePath.split("/").pop() || workspacePath : s.noWorkspace);
@@ -114,33 +131,6 @@ export function AndroidStudioToolbar({
           <span className="idea-logo-sq android">AS</span>
           <span className="idea-proj-name">{projLabel}</span>
           <span className="idea-build-badge android">{apiBadge}</span>
-        </div>
-
-        <div className="mode-switcher" title="Switch IDE Mode">
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "standard" ? "active" : ""}`}
-            onClick={() => onSwitchMode("standard")}
-          >
-            {s.modeStandard}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "idea" ? "active" : ""}`}
-            onClick={() => onSwitchMode("idea")}
-          >
-            {s.modeIdea}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "pycharm" ? "active pycharm" : ""}`}
-            onClick={() => onSwitchMode("pycharm")}
-          >
-            {s.modePycharm}
-          </button>
-          <button
-            className={`mode-switch-btn ${settings.ideMode === "android" ? "active android" : ""}`}
-            onClick={() => onSwitchMode("android")}
-          >
-            {s.modeAndroid}
-          </button>
         </div>
 
         <button
@@ -287,43 +277,6 @@ export function AndroidStudioToolbar({
 
       <div className="idea-toolbar-right">
         <button
-          className="idea-action-chip"
-          onClick={onOpenGenerate}
-          disabled={!activeIsAndroidCode}
-          title={`${s.generate} (Alt+Insert)`}
-        >
-          <Wand2 size={12} />
-          <span>{s.generate}</span>
-        </button>
-
-        <button
-          className="idea-action-chip"
-          onClick={onOrganizeImports}
-          disabled={!activeIsAndroidCode}
-          title={isRu ? "Оптимизировать импорты (Ctrl+Alt+O)" : "Optimize Imports (Ctrl+Alt+O)"}
-        >
-          <span>{s.imports}</span>
-        </button>
-
-        <button
-          className="idea-action-chip"
-          onClick={onFormatKotlin}
-          disabled={!activeIsAndroidCode}
-          title={isRu ? "Форматировать код (Ctrl+Alt+L)" : "Reformat Code (Ctrl+Alt+L)"}
-        >
-          <span>Fmt</span>
-        </button>
-
-        <button
-          className="idea-action-chip"
-          onClick={onOpenRename}
-          disabled={!activeIsAndroidCode}
-          title="Rename Symbol (Shift+F6)"
-        >
-          <span>{s.renameAction}</span>
-        </button>
-
-        <button
           className="idea-search-everywhere-btn"
           onClick={onOpenSearchEverywhere}
           title="Search Everywhere (Shift+Shift)"
@@ -332,21 +285,108 @@ export function AndroidStudioToolbar({
           <span>Shift+Shift</span>
         </button>
 
-        <button
-          className="idea-icon-btn"
-          onClick={onRefreshAndroid}
-          title={isRu ? "Обновить SDK / ADB устройства" : "Reload SDK & ADB Devices"}
-        >
-          <RefreshCw size={14} />
-        </button>
-
-        <button className="idea-icon-btn" onClick={onOpenAi} title={s.aiTitle}>
-          <Sparkles size={14} />
-        </button>
-
-        <button className="idea-icon-btn" onClick={onOpenSettings} title={s.settingsTitle}>
-          <Settings size={14} />
-        </button>
+        <div className="toolbar-dropdown-wrap" ref={toolsRef}>
+          <button
+            type="button"
+            className="idea-icon-btn"
+            onClick={() => setToolsOpen((v) => !v)}
+            title={isRu ? "Инструменты и действия" : "Tools & Actions"}
+          >
+            <Wrench size={13} />
+            <span>{isRu ? "Инструменты" : "Tools"}</span>
+            <ChevronDown size={12} />
+          </button>
+          {toolsOpen && (
+            <div className="toolbar-dropdown-menu">
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsAndroidCode}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenGenerate();
+                }}
+              >
+                <Wand2 size={13} />
+                <span>{s.generate}</span>
+                <kbd>Alt+Insert</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsAndroidCode}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOrganizeImports();
+                }}
+              >
+                <Layers size={13} />
+                <span>{s.imports}</span>
+                <kbd>Ctrl+Alt+O</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsAndroidCode}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onFormatKotlin();
+                }}
+              >
+                <span>Fmt Kotlin</span>
+                <kbd>Ctrl+Alt+L</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                disabled={!activeIsAndroidCode}
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenRename();
+                }}
+              >
+                <span>{s.renameAction}</span>
+                <kbd>Shift+F6</kbd>
+              </button>
+              <div className="velox-ctx-sep" />
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onRefreshAndroid();
+                }}
+              >
+                <RefreshCw size={13} />
+                <span>{isRu ? "Обновить SDK / ADB устройства" : "Reload SDK & ADB"}</span>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenAi();
+                }}
+              >
+                <Sparkles size={13} />
+                <span>{s.aiTitle}</span>
+                <kbd>Ctrl+Shift+A</kbd>
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  setToolsOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <Settings size={13} />
+                <span>{s.settingsTitle}</span>
+                <kbd>Ctrl+,</kbd>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );
