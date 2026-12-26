@@ -29,7 +29,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
+import { androidApi, collabApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
@@ -45,7 +45,12 @@ import { CodeEditor } from "./components/CodeEditor";
 import { CollabPanel } from "./components/CollabPanel";
 import { CollabPointerOverlay } from "./components/CollabPointerOverlay";
 import { ContextMenu, type ContextMenuTargetInfo } from "./components/ContextMenu";
+import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { MarkdownPreview } from "./components/MarkdownPreview";
+import {
+  extensionRuntime,
+  type RegisteredExtCommand,
+} from "./utils/extensionRuntime";
 import { DiffViewer } from "./components/DiffViewer";
 import { FileTree } from "./components/FileTree";
 import { GitPanel } from "./components/GitPanel";
@@ -94,6 +99,8 @@ import type {
   CollabSnapshot,
   DocumentSymbolItem,
   EditorTab,
+  ExtensionRecord,
+  ExtensionStatusItem,
   GitStatusSummary,
   IdeMode,
   JavaProjectInfo,
@@ -228,6 +235,9 @@ export function App() {
   const [jarDecompilePath, setJarDecompilePath] = useState<string | null>(null);
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTargetInfo | null>(null);
   const [externalDragHover, setExternalDragHover] = useState(false);
+  const [installedExtensions, setInstalledExtensions] = useState<ExtensionRecord[]>([]);
+  const [extCommands, setExtCommands] = useState<RegisteredExtCommand[]>([]);
+  const [extStatusItems, setExtStatusItems] = useState<ExtensionStatusItem[]>([]);
   const zoomScaleRef = useRef<number>(
     (() => {
       const saved = Number(localStorage.getItem("velox.zoomScale") || "1");
@@ -1332,6 +1342,77 @@ export function App() {
   const openFileTabRef = useRef<
     (filePath: string, jumpLine?: number, jumpCol?: number) => Promise<void>
   >(async () => {});
+  const workspacePathRef = useRef<string | null>(workspacePath);
+  workspacePathRef.current = workspacePath;
+  const activeTabRef = useRef<EditorTab | null>(null);
+
+  const refreshExtensions = useCallback(
+    async (forceReload = false) => {
+      try {
+        const list = await extensionsApi.list();
+        setInstalledExtensions(list);
+        await extensionRuntime.reconcile(list, forceReload);
+      } catch {
+        // Ignore if not available in pure browser mock
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    extensionRuntime.setBridge({
+      getWorkspacePath: () => workspacePathRef.current,
+      getActiveFile: () => {
+        const t = activeTabRef.current;
+        if (!t || t.kind !== "file") return null;
+        return { path: t.path, content: t.content };
+      },
+      insertEditorText: (text: string) => {
+        window.dispatchEvent(
+          new CustomEvent("velox-editor-insert", {
+            detail: { kind: "text", value: text },
+          })
+        );
+      },
+      replaceEditorContent: (newContent: string) => {
+        const t = activeTabRef.current;
+        if (!t || t.kind !== "file") return;
+        setTabs((prev) =>
+          prev.map((tab) =>
+            tab.id === t.id
+              ? {
+                  ...tab,
+                  content: newContent,
+                  dirty: newContent !== tab.savedContent,
+                }
+              : tab
+          )
+        );
+      },
+      readFile: (p: string) => fsApi.readFile(p),
+      writeFile: async (p: string, content: string) => {
+        await fsApi.writeFile(p, content);
+        handleWorkspaceChanged();
+      },
+      findFiles: async (query: string) => {
+        const root = workspacePathRef.current;
+        if (!root) return [];
+        const list = await fsApi.listWorkspaceFiles(root, 400);
+        const q = query.trim().toLowerCase();
+        return list
+          .filter(
+            (f) => !q || f.relativePath.toLowerCase().includes(q)
+          )
+          .map((f) => f.path);
+      },
+      notify,
+      onRegistryUpdated: (cmds, items) => {
+        setExtCommands(cmds);
+        setExtStatusItems(items);
+      },
+    });
+    void refreshExtensions();
+  }, [notify, refreshExtensions, handleWorkspaceChanged]);
 
   const changeZoom = useCallback(
     (deltaOrReset: number | "reset") => {
@@ -1532,6 +1613,18 @@ export function App() {
   );
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  activeTabRef.current = activeTab;
+
+  useEffect(() => {
+    if (!activeTab || activeTab.kind !== "file") {
+      extensionRuntime.notifyActiveEditorChange(null);
+    } else {
+      extensionRuntime.notifyActiveEditorChange({
+        path: activeTab.path,
+        content: activeTab.content,
+      });
+    }
+  }, [activeTab?.id, activeTab?.path]);
 
   const getCollabRelPath = useCallback(
     (tab: EditorTab) => {
@@ -2582,6 +2675,13 @@ export function App() {
         );
         notify(`Saved ${target.title}`);
         void refreshGit();
+        extensionRuntime.notifySave({
+          path: target.path,
+          content: target.content,
+        });
+        if (target.path.replace(/\\/g, "/").includes("/extensions/")) {
+          void refreshExtensions(true);
+        }
 
         if (workspacePath && settings.lspEnabled) {
           const spec = getLspSpecForFile(target.path);
@@ -2997,6 +3097,7 @@ export function App() {
       terminalOpen={bottomPanelOpen}
       gitChangesCount={gitChangesCount}
       mcpConnectedCount={connectedMcpServers.length}
+      extensionsCount={installedExtensions.filter((e) => e.enabled).length}
       collabBadgeCount={unreadCollabChat}
       collabActive={collabSnapshot.active}
       browserActive={activeTab?.kind === "browser"}
@@ -3279,6 +3380,18 @@ export function App() {
             onNotify={notify}
           />
         )}
+        {sidebarView === "extensions" && (
+          <ExtensionsPanel
+            extensions={installedExtensions}
+            commands={extCommands}
+            language={settings.language}
+            onRefresh={() => refreshExtensions(true)}
+            onRunCommand={(cmdId) => void extensionRuntime.executeCommand(cmdId)}
+            onOpenFile={(p) => void openFileTab(p)}
+            onOpenGuides={openGuidesTab}
+            onNotify={notify}
+          />
+        )}
       </aside>
       {sidebarOpen && !isMobileLayout && (
         <div
@@ -3302,8 +3415,13 @@ export function App() {
     return parsePythonFile(activeTab.content);
   }, [activeTab, activeIsPython]);
 
-  const searchEverywhereActions = useMemo(
-    () =>
+  const searchEverywhereActions = useMemo(() => {
+    const extActionList = extCommands.map((cmd) => ({
+      id: `ext:${cmd.id}`,
+      label: `[Ext] ${cmd.title}`,
+      run: () => void extensionRuntime.executeCommand(cmd.id),
+    }));
+    const base =
       settings.ideMode === "android"
         ? [
             {
@@ -3551,8 +3669,11 @@ export function App() {
               shortcut: "F1",
               run: openGuidesTab,
             },
-          ],
+          ];
+    return [...base, ...extActionList];
+  },
     [
+      extCommands,
       handleRunSelected,
       launchJavaAction,
       activeIsJava,
@@ -4778,6 +4899,10 @@ export function App() {
           proxyEnabled={Boolean(settings.proxy?.enabled && settings.proxy?.host)}
           collabActive={collabSnapshot.active}
           collabCount={collabSnapshot.participants.length}
+          extensionStatusItems={extStatusItems}
+          onRunExtensionCommand={(cmdId) =>
+            void extensionRuntime.executeCommand(cmdId)
+          }
           onSelectMode={(m) => toggleIdeMode(m)}
           onToggleLanguage={() =>
             updateSettings({

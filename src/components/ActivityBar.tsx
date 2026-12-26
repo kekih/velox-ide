@@ -1,4 +1,5 @@
 import {
+  Blocks,
   BookOpen,
   Braces,
   Files,
@@ -23,6 +24,7 @@ interface ActivityBarProps {
   terminalOpen: boolean;
   gitChangesCount: number;
   mcpConnectedCount: number;
+  extensionsCount?: number;
   collabBadgeCount: number;
   collabActive: boolean;
   browserActive: boolean;
@@ -47,6 +49,7 @@ export function ActivityBar({
   terminalOpen,
   gitChangesCount,
   mcpConnectedCount,
+  extensionsCount = 0,
   collabBadgeCount,
   collabActive,
   browserActive,
@@ -163,6 +166,17 @@ export function ActivityBar({
           <Users size={20} strokeWidth={1.75} color={collabActive ? "var(--green)" : undefined} />
           {collabBadgeCount > 0 && (
             <span className="activity-badge">{collabBadgeCount}</span>
+          )}
+        </button>
+
+        <button
+          className={`activity-btn ${sidebarOpen && activeView === "extensions" ? "active" : ""}`}
+          onClick={() => onSelectView("extensions")}
+          title={language === "ru" ? "Расширения (VS Code / SDK)" : "Extensions (VS Code / SDK)"}
+        >
+          <Blocks size={20} strokeWidth={1.75} />
+          {extensionsCount > 0 && (
+            <span className="activity-badge">{extensionsCount}</span>
           )}
         </button>
       </div>

@@ -1,10 +1,12 @@
 mod ai;
 mod android;
 mod collab;
+mod extensions;
 mod fs_ops;
 mod git;
 mod github;
 mod java;
+mod knowledge;
 mod linux;
 mod lsp;
 mod mcp;
@@ -167,6 +169,17 @@ pub fn run() {
             linux::linux_exec,
             linux::linux_stop_exec,
             linux::linux_list_fs,
+            extensions::ext_list,
+            extensions::ext_install_bundle,
+            extensions::ext_create_template,
+            extensions::ext_import_package,
+            extensions::ext_set_enabled,
+            extensions::ext_uninstall,
+            knowledge::kb_list,
+            knowledge::kb_upsert,
+            knowledge::kb_delete,
+            knowledge::kb_search,
+            knowledge::kb_import_file,
             webview_set_zoom,
         ])
         .run(tauri::generate_context!())

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Blocks,
   BookOpen,
   Braces,
   Code2,
@@ -395,6 +396,111 @@ export function GuidesView({
               <kbd>F1</kbd>
             </div>
           </div>
+        </div>
+      ),
+    },
+    {
+      id: "extensions-sdk",
+      title: "Создание расширений (SDK)",
+      icon: <Blocks size={15} />,
+      tags: [
+        "расширения",
+        "плагины",
+        "extensions",
+        "sdk",
+        "vscode",
+        "manifest",
+        "vsix",
+        "база знаний",
+      ],
+      content: (
+        <div className="guide-article">
+          <h3>Как устроены расширения в Velox IDE (ПК + Android)</h3>
+          <p>
+            Система расширений в <strong>Velox IDE</strong> работает в стиле VS Code как на компьютерах (Windows/Linux), так и на телефонах Android 15+. Каждое расширение хранится в папке <code>&lt;app_data_dir&gt;/extensions/&lt;id&gt;/</code> и состоит из двух файлов:
+          </p>
+          <ul>
+            <li><code>manifest.json</code> — метаданные, ID (<code>publisher.name</code>), версия, точка входа (<code>main: "index.js"</code>) и список команд.</li>
+            <li><code>index.js</code> — код расширения с асинхронной функцией <code>activate(velox)</code>.</li>
+            <li><em>Опционально:</em> <code>README.md</code> с описанием и командами.</li>
+          </ul>
+
+          <h4>1. Структура manifest.json</h4>
+          <pre className="md-pre" style={{ background: "var(--bg-root)", borderRadius: 8, border: "1px solid var(--border)", marginBottom: 14 }}>
+{`{
+  "id": "myorg.smart-tools",
+  "name": "Smart Tools",
+  "version": "1.0.0",
+  "publisher": "myorg",
+  "description": "Моё расширение для редактора и статус-бара",
+  "main": "index.js",
+  "categories": ["Custom"],
+  "contributes": {
+    "commands": [
+      { "id": "myorg.hello", "title": "Smart Tools: Say Hello" }
+    ]
+  }
+}`}
+          </pre>
+
+          <h4>2. Пример index.js и полный список API объекта velox</h4>
+          <pre className="md-pre" style={{ background: "var(--bg-root)", borderRadius: 8, border: "1px solid var(--border)", marginBottom: 14 }}>
+{`async function activate(velox) {
+  // Регистрация команды (появится в палитре расширений и Shift+Shift)
+  velox.commands.registerCommand("myorg.hello", "Smart Tools: Say Hello", async () => {
+    const doc = velox.editor.getActiveFile();
+    if (!doc) {
+      velox.window.showInformationMessage("Откройте любой файл!");
+      return;
+    }
+    velox.editor.insertText("// Checked by Smart Tools\\n");
+    velox.window.showInformationMessage("Готово: " + doc.path);
+  });
+
+  // Кнопка / индикатор в нижней панели статуса
+  velox.window.setStatusBarItem(
+    "myorg-status",
+    "⚡ Smart",
+    "Нажмите для запуска Smart Tools",
+    "myorg.hello"
+  );
+
+  // Реакция на сохранение и переключение вкладок
+  velox.events.onDidSaveDocument((doc) => {
+    console.log("Сохранён файл:", doc.path);
+  });
+  velox.events.onDidChangeActiveEditor((doc) => {
+    console.log("Активный файл:", doc ? doc.path : "none");
+  });
+
+  // Собственные CSS-стили темы
+  velox.themes.registerCss(\`
+    .tab-item.active { border-bottom-color: #22c55e !important; }
+  \`);
+}`}
+          </pre>
+
+          <h4>3. Справочник SDK (velox API)</h4>
+          <ul>
+            <li><code>velox.commands.registerCommand(id, title, handler)</code> — регистрирует команду для запуска из панели Расширений, StatusBar и Search Everywhere.</li>
+            <li><code>velox.window.showInformationMessage(text)</code> — показывает уведомление в IDE.</li>
+            <li><code>velox.window.setStatusBarItem(id, text, tooltip?, commandId?)</code> — создаёт или обновляет кликабельный виджет в нижней панели.</li>
+            <li><code>velox.editor.getActiveFile()</code> — возвращает <code>&#123; path, content &#125;</code> или <code>null</code>.</li>
+            <li><code>velox.editor.insertText(text)</code> / <code>velox.editor.replaceContent(newText)</code> — вставка текста в курсор или замена всего файла.</li>
+            <li><code>velox.workspace.getRoot()</code>, <code>readFile(path)</code>, <code>writeFile(path, content)</code>, <code>findFiles(query)</code> — асинхронный доступ к файлам проекта.</li>
+            <li><code>velox.events.onDidSaveDocument(cb)</code> / <code>onDidChangeActiveEditor(cb)</code> — подписка на события редактора.</li>
+            <li><code>velox.themes.registerCss(css)</code> — безопасная инъекция CSS-стилей расширения.</li>
+          </ul>
+
+          <h4>4. Быстрый старт и отладка</h4>
+          <p>
+            Откройте вкладку <strong>Расширения</strong> (иконка кубиков на боковой панели) → нажмите <strong>«+» (Создать своё расширение)</strong>. IDE автоматически создаст шаблон, включит его и откроет <code>index.js</code> в редакторе. После правки нажмите кнопку <strong>Перезагрузить</strong> в панели Расширений. Также поддерживается импорт пакетов <code>.vxext</code>, <code>.zip</code> и <code>.vsix</code>.
+          </p>
+
+          <h4>5. База знаний ИИ-агента</h4>
+          <p>
+            Во вкладке ИИ-агента есть кнопка <strong>«БЗ» (База знаний)</strong> — работает на ПК и на телефоне. Вы можете добавлять туда заметки, правила архитектуры, Markdown-документацию или импортировать файлы (глобально или в <code>.velox/knowledge.json</code> проекта). ИИ-агент автоматически подтягивает активные знания в контекст и умеет сам искать/сохранять заметки инструментами <code>kb_search</code>, <code>kb_read</code> и <code>kb_save</code>.
+          </p>
         </div>
       ),
     },

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listenEvent as listen } from "../api/bridge";
 import {
+  BookMarked,
   Bot,
   Brain,
   Check,
@@ -22,16 +23,18 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { aiApi, fsApi, gitApi, githubApi, javaApi, linuxApi, mcpApi } from "../api/tauri";
+import { aiApi, fsApi, gitApi, githubApi, javaApi, kbApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
   EditorTab,
   GithubAuthStatus,
   IdeMode,
+  KnowledgeEntry,
   LspDiagnosticItem,
   McpServerSnapshot,
   VeloxSettings,
 } from "../types";
 import { getStrings } from "../utils/i18n";
+import { KnowledgeModal } from "./KnowledgeModal";
 
 interface AiPanelProps {
   workspacePath: string | null;
@@ -580,6 +583,41 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "kb_search",
+      description:
+        "Search the user's AI Knowledge Base (global + current project notes, rules, architecture docs) by keywords.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search keywords or topic." },
+          limit: { type: "number", description: "Max results (default 6)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "kb_save",
+      description:
+        "Save or update an entry in the user's AI Knowledge Base (global or workspace-scoped Markdown note).",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          content: { type: "string" },
+          category: { type: "string", description: "e.g. Architecture, Rules, API" },
+          tags: { type: "array", items: { type: "string" } },
+          scope: { type: "string", enum: ["global", "workspace"] },
+        },
+        required: ["title", "content"],
+      },
+    },
+  },
 ];
 
 function resolveWorkspacePath(workspacePath: string | null, rawPath: string): string {
@@ -658,6 +696,8 @@ export function AiPanel({
     Array<{ label: string; content: string }>
   >([]);
   const [running, setRunning] = useState(false);
+  const [kbOpen, setKbOpen] = useState(false);
+  const [kbEntries, setKbEntries] = useState<KnowledgeEntry[]>([]);
   const [canContinue, setCanContinue] = useState(false);
   const [autonomyStats, setAutonomyStats] = useState<{
     turn: number;
@@ -700,6 +740,13 @@ export function AiPanel({
   useEffect(() => {
     saveStoredSessions(sessions, activeChatId);
   }, [sessions, activeChatId]);
+
+  useEffect(() => {
+    void kbApi
+      .list(workspacePath)
+      .then((list) => setKbEntries(list))
+      .catch(() => setKbEntries([]));
+  }, [workspacePath]);
 
   const handleNewChat = () => {
     if (running) return;
@@ -1090,6 +1137,44 @@ export function AiPanel({
         });
         onWorkspaceChanged?.();
         return JSON.stringify(res, null, 2);
+      }
+      if (name === "kb_search") {
+        const hits = await kbApi.search(
+          workspacePath,
+          String(args.query ?? ""),
+          typeof args.limit === "number" ? args.limit : 6
+        );
+        if (hits.length === 0) {
+          return "No matching Knowledge Base entries found.";
+        }
+        return JSON.stringify(
+          hits.map((h) => ({
+            id: h.id,
+            title: h.title,
+            category: h.category,
+            scope: h.scope,
+            tags: h.tags,
+            content: h.content.slice(0, 4000),
+          })),
+          null,
+          2
+        );
+      }
+      if (name === "kb_save") {
+        const saved = await kbApi.upsert(workspacePath, {
+          id: `kb-ai-${Date.now()}`,
+          title: String(args.title ?? "Untitled Note"),
+          category: args.category ? String(args.category) : "Agent Notes",
+          tags: Array.isArray(args.tags) ? args.tags.map((t) => String(t)) : [],
+          content: String(args.content ?? ""),
+          scope:
+            args.scope === "workspace" && workspacePath ? "workspace" : "global",
+          enabled: true,
+          updatedAt: Math.floor(Date.now() / 1000),
+        });
+        const refreshed = await kbApi.list(workspacePath).catch(() => kbEntries);
+        setKbEntries(refreshed);
+        return `Saved Knowledge Base entry [${saved.scope}] "${saved.title}" (id: ${saved.id}).`;
       }
 
       // Route MCP tools: mcp__<serverId>__<toolName>
@@ -1529,6 +1614,26 @@ export function AiPanel({
       ? `GitHub connected as @${ghAuth.username}. You can use github_* tools (list repos, clone, create repo, commit & push, pull, issues, PRs, remote file API).`
       : "GitHub not signed in (user can sign in via Settings -> GitHub).";
 
+    let kbContextBlock = "";
+    try {
+      const relevantKb = await kbApi.search(workspacePath, promptText, 4);
+      const fallbackEnabled =
+        relevantKb.length > 0
+          ? relevantKb
+          : kbEntries.filter((e) => e.enabled).slice(0, 3);
+      if (fallbackEnabled.length > 0) {
+        const formatted = fallbackEnabled
+          .map(
+            (e) =>
+              `### [${e.scope}:${e.category}] ${e.title}\n${e.content.slice(0, 1800)}`
+          )
+          .join("\n\n");
+        kbContextBlock = `\n\n[USER KNOWLEDGE BASE CONTEXT]\n${formatted}\n`;
+      }
+    } catch {
+      kbContextBlock = "";
+    }
+
     const systemPrompt =
       mode === "autonomy"
         ? `You are Velox AUTONOMY Agent embedded inside Velox IDE (Full Self-Verify, Fix & Test Loop). Current IDE Mode: ${
@@ -1537,11 +1642,11 @@ export function AiPanel({
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine}
+          }. ${ghLine} Use kb_search / kb_save to inspect or store notes in the Knowledge Base.
 RULES FOR AUTONOMY MODE:
 - You operate autonomously end-to-end: inspect codebase, implement all required changes, run builds/typechecks/linters/tests via \`run_command\` (or \`linux_exec\` inside Android Linux container when on Android), read ALL errors/logs, fix every failure, and re-run checks until everything passes cleanly with zero errors.
 - Never stop halfway or ask the user to run tests for you. Keep iterating until verified.
-- Only when you have verified everything passes, conclude with a clear concise summary ending with [VERIFIED].`
+- Only when you have verified everything passes, conclude with a clear concise summary ending with [VERIFIED].${kbContextBlock}`
         : mode === "agent"
         ? `You are Velox AI Agent embedded inside Velox IDE. Current IDE Mode: ${
             settings.ideMode
@@ -1549,12 +1654,12 @@ RULES FOR AUTONOMY MODE:
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine} Use tools to inspect files, move or edit code, search the project, switch IDE modes, manage GitHub repositories, use the Linux container on Android (when available), or invoke connected MCP tools. Keep responses concise and accurate.`
+          }. ${ghLine} Use tools to inspect files, move or edit code, search the project, switch IDE modes, query/save Knowledge Base entries (kb_search, kb_save), manage GitHub repositories, use the Linux container on Android (when available), or invoke connected MCP tools. Keep responses concise and accurate.${kbContextBlock}`
         : `You are Velox AI Assistant inside Velox IDE. Current IDE Mode: ${
             settings.ideMode
           }. Workspace root: ${
             workspacePath ?? "(none)"
-          }. ${ghLine} Answer clearly and concisely.`;
+          }. ${ghLine} Answer clearly and concisely.${kbContextBlock}`;
 
     const apiHistory: unknown[] = [
       { role: "system", content: systemPrompt },
@@ -1592,6 +1697,20 @@ RULES FOR AUTONOMY MODE:
           <Sparkles size={12} /> {s.aiTitle}
         </span>
         <div className="sidebar-actions">
+          <button
+            className="kb-header-btn"
+            title={
+              settings.language === "ru"
+                ? "База знаний ИИ-агента"
+                : "AI Knowledge Base"
+            }
+            onClick={() => setKbOpen(true)}
+          >
+            <BookMarked size={12} />
+            <span>
+              {settings.language === "ru" ? "БЗ" : "KB"} ({kbEntries.length})
+            </span>
+          </button>
           <button
             className="icon-btn"
             title={settings.language === "ru" ? "Новый чат" : "New Chat"}
@@ -2056,6 +2175,16 @@ RULES FOR AUTONOMY MODE:
           )}
         </div>
       </form>
+
+      <KnowledgeModal
+        open={kbOpen}
+        workspacePath={workspacePath}
+        activeTab={activeTab}
+        language={settings.language}
+        onClose={() => setKbOpen(false)}
+        onUpdated={setKbEntries}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

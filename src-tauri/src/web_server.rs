@@ -15,8 +15,8 @@ use tokio_tungstenite::{
 };
 
 use crate::{
-    ai, android, collab, fs_ops, git, github, java, linux, lsp, mcp, proxy, python, settings,
-    terminal, updater,
+    ai, android, collab, extensions, fs_ops, git, github, java, knowledge, linux, lsp, mcp, proxy,
+    python, settings, terminal, updater,
 };
 
 #[derive(Clone, Serialize)]
@@ -1176,6 +1176,67 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             app.state::<linux::LinuxState>(),
             s_opt(&args, "distro"),
             s_opt(&args, "subPath"),
+        )),
+
+        // Extensions
+        "ext_list" => to_json(extensions::ext_list(app.clone())),
+        "ext_install_bundle" => to_json(extensions::ext_install_bundle(
+            app.clone(),
+            s_req(&args, "manifestJson")?,
+            s_req(&args, "code")?,
+            s_opt(&args, "readme"),
+        )),
+        "ext_create_template" => to_json(extensions::ext_create_template(
+            app.clone(),
+            s_req(&args, "id")?,
+            s_req(&args, "name")?,
+            s_req(&args, "description")?,
+            s_opt(&args, "publisher"),
+        )),
+        "ext_import_package" => to_json(extensions::ext_import_package(
+            app.clone(),
+            s_req(&args, "sourcePath")?,
+        )),
+        "ext_set_enabled" => to_json(extensions::ext_set_enabled(
+            app.clone(),
+            s_req(&args, "id")?,
+            args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        )),
+        "ext_uninstall" => to_json(extensions::ext_uninstall(
+            app.clone(),
+            s_req(&args, "id")?,
+        )),
+
+        // Knowledge Base
+        "kb_list" => to_json(knowledge::kb_list(
+            app.clone(),
+            s_opt(&args, "workspacePath"),
+        )),
+        "kb_upsert" => to_json(knowledge::kb_upsert(
+            app.clone(),
+            s_opt(&args, "workspacePath"),
+            from_json(args.get("entry").cloned().unwrap_or(json!({})))?,
+        )),
+        "kb_delete" => to_json(knowledge::kb_delete(
+            app.clone(),
+            s_opt(&args, "workspacePath"),
+            s_req(&args, "id")?,
+            s_req(&args, "scope")?,
+        )),
+        "kb_search" => to_json(knowledge::kb_search(
+            app.clone(),
+            s_opt(&args, "workspacePath"),
+            s_req(&args, "query")?,
+            args.get("limit").and_then(|v| v.as_u64()).map(|n| n as usize),
+        )),
+        "kb_import_file" => to_json(knowledge::kb_import_file(
+            app.clone(),
+            s_opt(&args, "workspacePath"),
+            s_req(&args, "filePath")?,
+            s_opt(&args, "scope"),
+            s_opt(&args, "category"),
+            args.get("tags")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
         )),
 
         other => Err(format!("Command '{other}' is not exposed over Velox Web")),

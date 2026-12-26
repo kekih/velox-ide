@@ -6,6 +6,7 @@ import type {
   CollabMemberAclOverride,
   CollabPresencePayload,
   CollabSnapshot,
+  ExtensionRecord,
   FileEntry,
   GitDiffResult,
   GitStatusSummary,
@@ -16,6 +17,7 @@ import type {
   GithubRepoItem,
   JarDecompileResult,
   JavaProjectInfo,
+  KnowledgeEntry,
   LinuxConfig,
   LinuxExecResult,
   LinuxStatus,
@@ -53,6 +55,50 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
     directory: true,
     multiple: false,
     title: "Open Project Folder",
+  });
+  if (typeof selected === "string") {
+    return selected.replace(/\\/g, "/");
+  }
+  return null;
+}
+
+export async function pickExtensionPackage(): Promise<string | null> {
+  if (isVeloxWebClient()) {
+    const manual = window.prompt("Enter path to extension folder or .zip/.vsix/.vxext:");
+    return manual ? manual.replace(/\\/g, "/").trim() : null;
+  }
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "Select Extension Archive (.vsix / .zip / .vxext)",
+    filters: [
+      {
+        name: "Extension Packages",
+        extensions: ["vsix", "zip", "vxext"],
+      },
+    ],
+  });
+  if (typeof selected === "string") {
+    return selected.replace(/\\/g, "/");
+  }
+  return null;
+}
+
+export async function pickKnowledgeFile(): Promise<string | null> {
+  if (isVeloxWebClient()) {
+    const manual = window.prompt("Enter path to .md or .txt file:");
+    return manual ? manual.replace(/\\/g, "/").trim() : null;
+  }
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "Import File into AI Knowledge Base",
+    filters: [
+      {
+        name: "Docs & Code",
+        extensions: ["md", "txt", "json", "yaml", "yml", "ts", "tsx", "js", "py", "java", "rs"],
+      },
+    ],
   });
   if (typeof selected === "string") {
     return selected.replace(/\\/g, "/");
@@ -627,5 +673,70 @@ export const linuxApi = {
     invoke<FileEntry[]>("linux_list_fs", {
       distro: distro ?? null,
       subPath: subPath ?? "/",
+    }),
+};
+
+export const extensionsApi = {
+  list: () => invoke<ExtensionRecord[]>("ext_list"),
+  installBundle: (manifestJson: string, code: string, readme?: string) =>
+    invoke<ExtensionRecord>("ext_install_bundle", {
+      manifestJson,
+      code,
+      readme: readme ?? null,
+    }),
+  createTemplate: (args: {
+    id: string;
+    name: string;
+    description: string;
+    publisher?: string;
+  }) =>
+    invoke<ExtensionRecord>("ext_create_template", {
+      id: args.id,
+      name: args.name,
+      description: args.description,
+      publisher: args.publisher ?? null,
+    }),
+  importPackage: (sourcePath: string) =>
+    invoke<ExtensionRecord>("ext_import_package", { sourcePath }),
+  setEnabled: (id: string, enabled: boolean) =>
+    invoke<void>("ext_set_enabled", { id, enabled }),
+  uninstall: (id: string) => invoke<void>("ext_uninstall", { id }),
+};
+
+export const kbApi = {
+  list: (workspacePath?: string | null) =>
+    invoke<KnowledgeEntry[]>("kb_list", {
+      workspacePath: workspacePath || null,
+    }),
+  upsert: (workspacePath: string | null | undefined, entry: KnowledgeEntry) =>
+    invoke<KnowledgeEntry>("kb_upsert", {
+      workspacePath: workspacePath || null,
+      entry,
+    }),
+  remove: (workspacePath: string | null | undefined, id: string, scope: string) =>
+    invoke<void>("kb_delete", {
+      workspacePath: workspacePath || null,
+      id,
+      scope,
+    }),
+  search: (workspacePath: string | null | undefined, query: string, limit?: number) =>
+    invoke<KnowledgeEntry[]>("kb_search", {
+      workspacePath: workspacePath || null,
+      query,
+      limit: limit ?? 8,
+    }),
+  importFile: (args: {
+    workspacePath?: string | null;
+    filePath: string;
+    scope?: string;
+    category?: string;
+    tags?: string[];
+  }) =>
+    invoke<KnowledgeEntry>("kb_import_file", {
+      workspacePath: args.workspacePath || null,
+      filePath: args.filePath,
+      scope: args.scope ?? null,
+      category: args.category ?? null,
+      tags: args.tags ?? null,
     }),
 };

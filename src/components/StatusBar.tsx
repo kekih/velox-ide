@@ -16,7 +16,7 @@ import {
   Terminal,
   Users,
 } from "lucide-react";
-import type { IdeMode, UiLanguage } from "../types";
+import type { ExtensionStatusItem, IdeMode, UiLanguage } from "../types";
 import { getStrings } from "../utils/i18n";
 
 interface StatusBarProps {
@@ -37,6 +37,8 @@ interface StatusBarProps {
   proxyEnabled?: boolean;
   collabActive?: boolean;
   collabCount?: number;
+  extensionStatusItems?: ExtensionStatusItem[];
+  onRunExtensionCommand?: (cmdId: string) => void;
   onSelectMode: (mode: IdeMode) => void;
   onToggleLanguage: () => void;
   onInstallOrCheckUpdate: () => void;
@@ -67,6 +69,8 @@ export function StatusBar({
   proxyEnabled,
   collabActive,
   collabCount,
+  extensionStatusItems = [],
+  onRunExtensionCommand,
   onSelectMode,
   onToggleLanguage,
   onInstallOrCheckUpdate,
@@ -237,6 +241,21 @@ export function StatusBar({
       </div>
 
       <div className="status-right">
+        {extensionStatusItems.map((extItem) => (
+          <button
+            key={extItem.id}
+            type="button"
+            className="status-item clickable"
+            title={extItem.tooltip || extItem.text}
+            onClick={() => {
+              if (extItem.commandId) {
+                onRunExtensionCommand?.(extItem.commandId);
+              }
+            }}
+          >
+            <span>{extItem.text}</span>
+          </button>
+        ))}
         <span className="status-item">
           Ln {cursorLine}, Col {cursorCol}
         </span>

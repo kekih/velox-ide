@@ -71,6 +71,7 @@ export type SidebarView =
   | "maven"
   | "python"
   | "android"
+  | "extensions"
   | "ai"
   | "mcp"
   | "collab";
@@ -686,4 +687,51 @@ export interface MinecraftPluginOptions {
   includeCommand: boolean;
   includeListener: boolean;
   includeConfig: boolean;
+}
+
+export interface ExtensionCommandDecl {
+  id: string;
+  title: string;
+}
+
+export interface ExtensionContributes {
+  commands: ExtensionCommandDecl[];
+  snippetsCount: number;
+  hasTheme: boolean;
+}
+
+export interface ExtensionRecord {
+  id: string;
+  name: string;
+  version: string;
+  publisher: string;
+  description: string;
+  entryFile: string;
+  installPath: string;
+  manifestPath: string;
+  entryPath: string;
+  enabled: boolean;
+  code: string;
+  readme: string;
+  categories: string[];
+  contributes: ExtensionContributes;
+}
+
+export interface ExtensionStatusItem {
+  id: string;
+  extId: string;
+  text: string;
+  tooltip?: string;
+  commandId?: string;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  title: string;
+  category: string;
+  tags: string[];
+  content: string;
+  scope: "global" | "workspace" | string;
+  enabled: boolean;
+  updatedAt: number;
 }

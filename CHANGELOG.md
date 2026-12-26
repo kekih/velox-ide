@@ -4,6 +4,19 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-26
+
+### Added (Desktop / PC & Mobile / Android 15+)
+- **VS Code-Style Extensions System & Sandbox Runtime ([extensions.rs](src-tauri/src/extensions.rs), [extensionRuntime.ts](src/utils/extensionRuntime.ts), [extensionCatalog.ts](src/utils/extensionCatalog.ts), [ExtensionsPanel.tsx](src/components/ExtensionsPanel.tsx), [ActivityBar.tsx](src/components/ActivityBar.tsx), [StatusBar.tsx](src/components/StatusBar.tsx)):**
+  - Added full Extension management (`ext_list`, `ext_install_bundle`, `ext_create_template`, `ext_import_package`, `ext_set_enabled`, `ext_uninstall`) stored cleanly on both PC and Android (`<app_data_dir>/extensions/<id>/`), with `.vsix` / `.zip` / `.vxext` package import, enable/disable toggles, uninstall, live source editing with auto-reload on save, and a one-click **"Create Extension"** wizard.
+  - Added a sandboxed async JS runtime providing `velox.commands`, `velox.window` (notifications & clickable StatusBar widgets), `velox.editor`, `velox.workspace`, `velox.events` (`onDidSaveDocument`, `onDidChangeActiveEditor`), and `velox.themes.registerCss`, integrated into Search Everywhere (`Shift+Shift`) and StatusBar.
+  - Preloaded the built-in catalog with 4 ready-to-install extensions: **Word & Line Counter**, **TODO & FIXME Highlighter**, **Developer Toolkit (UUID & JSON)**, and **Cyber Neon Accent Pack**.
+- **Complete Guide to Building Extensions ([GuidesView.tsx](src/components/GuidesView.tsx)):**
+  - Added a comprehensive **`Создание расширений (SDK)`** tutorial tab inside **Guides (`F1`)** covering `manifest.json` structure, full `velox.*` API reference, event hooks, CSS theming, live hot-reload workflow, `.vsix/.zip` packaging, and Knowledge Base usage.
+- **AI Agent Knowledge Base («База знаний») ([knowledge.rs](src-tauri/src/knowledge.rs), [KnowledgeModal.tsx](src/components/KnowledgeModal.tsx), [AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Added persistent Global (`<app_data_dir>/knowledge-base/entries.json`) + per-Workspace (`.velox/knowledge.json`) Knowledge Base storage and UI (`БЗ (N)` button in AI Panel) on both PC and Android, supporting Markdown notes, categories, tags, active toggles, active-file quick capture, and `.md`/`.txt`/code file import.
+  - Integrated automatic keyword/tag relevance injection into AI prompts (`[USER KNOWLEDGE BASE CONTEXT]`) plus dedicated AI Agent tools (`kb_search`, `kb_save`) across Agent, Autonomy, and Chat modes.
+
 ## [0.6.9] - 2026-12-26
 
 ### Added (IDEA Mode · Desktop / PC)
