@@ -675,3 +675,15 @@ export interface JarDecompileProgress {
   progress: number;
   message: string;
 }
+
+export interface MinecraftPluginOptions {
+  core: "paper" | "spigot" | "purpur" | "folia" | "velocity" | "bungeecord" | string;
+  mcVersion: string;
+  buildTool: "maven" | "gradle";
+  mainClass: string;
+  author: string;
+  description: string;
+  includeCommand: boolean;
+  includeListener: boolean;
+  includeConfig: boolean;
+}

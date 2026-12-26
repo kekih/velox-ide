@@ -4,6 +4,14 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.9] - 2026-12-26
+
+### Added (IDEA Mode · Desktop / PC)
+- **Minecraft Plugin Project Wizard in IDEA Mode ([IdeaModals.tsx](src/components/IdeaModals.tsx), [java.rs](src-tauri/src/java.rs), [tauri.ts](src/api/tauri.ts), [App.tsx](src/App.tsx)):**
+  - Added a **Minecraft Плагин / Minecraft Plugin** template to IDEA's New Java Project wizard alongside Maven, Gradle, and Pure Java.
+  - Supports choosing **Server Core** (`Paper`, `Spigot`, `Purpur`, `Folia`, `Velocity`, `BungeeCord`), **Minecraft Version** (`1.8.8` – `1.21.4`, with automatic Java 8/17/21 target and Paper/Spigot/Folia/Velocity repository + API artifact mapping), and **Build System** (`Maven` `pom.xml` or `Gradle` `build.gradle`).
+  - Allows customizing main class name, GroupId/package, author, description, and toggles for generating a starter Command (`/plugin`), `PlayerJoinEvent` Listener, `config.yml`, and `plugin.yml` / `bungee.yml` / Velocity `@Plugin`.
+
 ## [0.6.8] - 2026-12-26
 
 ### Added (Desktop / PC)

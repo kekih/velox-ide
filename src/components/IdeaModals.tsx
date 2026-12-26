@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import {
   FileCode2,
   FolderPlus,
+  Gamepad2,
   Search,
   Sparkles,
   Wand2,
   X,
 } from "lucide-react";
 import { pickWorkspaceFolder } from "../api/tauri";
-import type { QuickFileItem } from "../types";
+import type { MinecraftPluginOptions, QuickFileItem, UiLanguage } from "../types";
 import {
   type JavaGenAction,
   type JavaNewKind,
@@ -18,25 +19,74 @@ import {
 interface NewJavaProjectModalProps {
   open: boolean;
   defaultParentDir: string;
+  language?: UiLanguage;
   onClose: () => void;
   onCreate: (args: {
     parentDir: string;
     projectName: string;
     groupId: string;
-    template: "javac" | "maven" | "gradle";
+    template: "javac" | "maven" | "gradle" | "minecraft";
+    minecraft?: MinecraftPluginOptions | null;
   }) => void;
+}
+
+const MC_CORES: Array<{ id: MinecraftPluginOptions["core"]; label: string; hint: string }> = [
+  { id: "paper", label: "Paper", hint: "PaperMC API" },
+  { id: "spigot", label: "Spigot", hint: "SpigotMC API" },
+  { id: "purpur", label: "Purpur", hint: "Purpur API" },
+  { id: "folia", label: "Folia", hint: "Regionized Paper" },
+  { id: "velocity", label: "Velocity", hint: "Modern Proxy" },
+  { id: "bungeecord", label: "BungeeCord", hint: "Proxy API" },
+];
+
+const MC_VERSIONS = [
+  "1.21.4",
+  "1.21.3",
+  "1.21.1",
+  "1.20.6",
+  "1.20.4",
+  "1.20.1",
+  "1.19.4",
+  "1.18.2",
+  "1.16.5",
+  "1.12.2",
+  "1.8.8",
+];
+
+function toPascalCase(raw: string): string {
+  const parts = raw
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "MainPlugin";
+  return parts
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join("");
 }
 
 export function NewJavaProjectModal({
   open,
   defaultParentDir,
+  language = "ru",
   onClose,
   onCreate,
 }: NewJavaProjectModalProps) {
+  const isRu = language === "ru";
   const [parentDir, setParentDir] = useState(defaultParentDir);
   const [projectName, setProjectName] = useState("demo-java-app");
   const [groupId, setGroupId] = useState("com.example");
-  const [template, setTemplate] = useState<"javac" | "maven" | "gradle">("maven");
+  const [template, setTemplate] = useState<"javac" | "maven" | "gradle" | "minecraft">("maven");
+
+  const [mcCore, setMcCore] = useState<MinecraftPluginOptions["core"]>("paper");
+  const [mcVersion, setMcVersion] = useState("1.21.4");
+  const [mcBuildTool, setMcBuildTool] = useState<"maven" | "gradle">("maven");
+  const [mcMainClass, setMcMainClass] = useState("MyPlugin");
+  const [mcAuthor, setMcAuthor] = useState("Developer");
+  const [mcDescription, setMcDescription] = useState("Minecraft plugin built with Velox IDE");
+  const [mcIncludeCommand, setMcIncludeCommand] = useState(true);
+  const [mcIncludeListener, setMcIncludeListener] = useState(true);
+  const [mcIncludeConfig, setMcIncludeConfig] = useState(true);
 
   useEffect(() => {
     if (open && defaultParentDir && !parentDir) {
@@ -46,13 +96,31 @@ export function NewJavaProjectModal({
 
   if (!open) return null;
 
+  const isMc = template === "minecraft";
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="idea-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="idea-modal"
+        style={isMc ? { width: "min(640px, 94vw)" } : undefined}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="idea-modal-header">
           <div className="idea-modal-title">
-            <FolderPlus size={16} color="var(--accent)" />
-            <span>New Java Project (IntelliJ IDEA Wizard)</span>
+            {isMc ? (
+              <Gamepad2 size={16} color="#22c55e" />
+            ) : (
+              <FolderPlus size={16} color="var(--accent)" />
+            )}
+            <span>
+              {isMc
+                ? isRu
+                  ? "Новый Minecraft Плагин (IDEA Wizard)"
+                  : "New Minecraft Plugin (IDEA Wizard)"
+                : isRu
+                ? "Новый Java проект (IntelliJ IDEA Wizard)"
+                : "New Java Project (IntelliJ IDEA Wizard)"}
+            </span>
           </div>
           <button className="icon-btn" onClick={onClose}>
             <X size={15} />
@@ -61,19 +129,27 @@ export function NewJavaProjectModal({
 
         <div className="idea-modal-body">
           <label className="idea-field">
-            <span>Build System</span>
+            <span>{isRu ? "Тип проекта" : "Project Template"}</span>
             <div className="idea-kind-row">
               {(
                 [
                   ["maven", "Maven (pom.xml + JUnit 5)"],
                   ["gradle", "Gradle (build.gradle + App)"],
                   ["javac", "Pure Java (JDK src/)"],
+                  ["minecraft", isRu ? "Minecraft Плагин" : "Minecraft Plugin"],
                 ] as const
               ).map(([id, lbl]) => (
                 <button
                   key={id}
+                  type="button"
                   className={`idea-choice-pill ${template === id ? "selected" : ""}`}
-                  onClick={() => setTemplate(id)}
+                  onClick={() => {
+                    setTemplate(id);
+                    if (id === "minecraft" && projectName === "demo-java-app") {
+                      setProjectName("VeloxPlugin");
+                      setMcMainClass("VeloxPlugin");
+                    }
+                  }}
                 >
                   {lbl}
                 </button>
@@ -81,18 +157,108 @@ export function NewJavaProjectModal({
             </div>
           </label>
 
-          <label className="idea-field">
-            <span>Project Name</span>
-            <input
-              type="text"
-              className="setting-text-input"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-            />
-          </label>
+          {isMc && (
+            <>
+              <label className="idea-field">
+                <span>{isRu ? "Ядро сервера" : "Server Core / Platform"}</span>
+                <div className="idea-kind-row">
+                  {MC_CORES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`idea-choice-pill ${mcCore === c.id ? "selected" : ""}`}
+                      onClick={() => setMcCore(c.id)}
+                      title={c.hint}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </label>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: "10px",
+                }}
+              >
+                <label className="idea-field">
+                  <span>{isRu ? "Версия Minecraft" : "Minecraft Version"}</span>
+                  <select
+                    className="setting-text-input"
+                    value={mcVersion}
+                    disabled={mcCore === "velocity"}
+                    onChange={(e) => setMcVersion(e.target.value)}
+                  >
+                    {MC_VERSIONS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="idea-field">
+                  <span>{isRu ? "Система сборки" : "Build Tool"}</span>
+                  <div className="idea-kind-row">
+                    {(["maven", "gradle"] as const).map((bt) => (
+                      <button
+                        key={bt}
+                        type="button"
+                        className={`idea-choice-pill ${
+                          mcBuildTool === bt ? "selected" : ""
+                        }`}
+                        onClick={() => setMcBuildTool(bt)}
+                      >
+                        {bt === "maven" ? "Maven" : "Gradle"}
+                      </button>
+                    ))}
+                  </div>
+                </label>
+              </div>
+            </>
+          )}
+
+          <div
+            style={
+              isMc
+                ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }
+                : undefined
+            }
+          >
+            <label className="idea-field">
+              <span>{isRu ? "Название проекта" : "Project Name"}</span>
+              <input
+                type="text"
+                className="setting-text-input"
+                value={projectName}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setProjectName(v);
+                  if (isMc) {
+                    setMcMainClass(toPascalCase(v));
+                  }
+                }}
+              />
+            </label>
+
+            {isMc && (
+              <label className="idea-field">
+                <span>{isRu ? "Главный класс" : "Main Class Name"}</span>
+                <input
+                  type="text"
+                  className="setting-text-input"
+                  value={mcMainClass}
+                  onChange={(e) => setMcMainClass(e.target.value)}
+                  placeholder="MyPlugin"
+                />
+              </label>
+            )}
+          </div>
 
           <label className="idea-field">
-            <span>GroupId / Base Package</span>
+            <span>GroupId / {isRu ? "Базовый пакет" : "Base Package"}</span>
             <input
               type="text"
               className="setting-text-input"
@@ -102,8 +268,77 @@ export function NewJavaProjectModal({
             />
           </label>
 
+          {isMc && (
+            <>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 2fr",
+                  gap: "10px",
+                }}
+              >
+                <label className="idea-field">
+                  <span>{isRu ? "Автор" : "Author"}</span>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    value={mcAuthor}
+                    onChange={(e) => setMcAuthor(e.target.value)}
+                  />
+                </label>
+                <label className="idea-field">
+                  <span>{isRu ? "Описание плагина" : "Description"}</span>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    value={mcDescription}
+                    onChange={(e) => setMcDescription(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  padding: "6px 0",
+                }}
+              >
+                <label className="idea-check-row">
+                  <input
+                    type="checkbox"
+                    checked={mcIncludeCommand}
+                    onChange={(e) => setMcIncludeCommand(e.target.checked)}
+                  />
+                  <span>{isRu ? "Пример команды" : "Sample Command"}</span>
+                </label>
+                <label className="idea-check-row">
+                  <input
+                    type="checkbox"
+                    checked={mcIncludeListener}
+                    onChange={(e) => setMcIncludeListener(e.target.checked)}
+                  />
+                  <span>
+                    {isRu ? "Слушатель (Join Event)" : "Join Event Listener"}
+                  </span>
+                </label>
+                {mcCore !== "velocity" && mcCore !== "bungeecord" && (
+                  <label className="idea-check-row">
+                    <input
+                      type="checkbox"
+                      checked={mcIncludeConfig}
+                      onChange={(e) => setMcIncludeConfig(e.target.checked)}
+                    />
+                    <span>config.yml</span>
+                  </label>
+                )}
+              </div>
+            </>
+          )}
+
           <label className="idea-field">
-            <span>Parent Location</span>
+            <span>{isRu ? "Папка расположения" : "Parent Location"}</span>
             <div className="idea-inline-input">
               <input
                 type="text"
@@ -113,6 +348,7 @@ export function NewJavaProjectModal({
                 placeholder="C:/Projects"
               />
               <button
+                type="button"
                 className="secondary-btn"
                 onClick={() => {
                   void pickWorkspaceFolder().then((p) => {
@@ -127,10 +363,11 @@ export function NewJavaProjectModal({
         </div>
 
         <div className="idea-modal-footer">
-          <button className="secondary-btn" onClick={onClose}>
-            Cancel
+          <button type="button" className="secondary-btn" onClick={onClose}>
+            {isRu ? "Отмена" : "Cancel"}
           </button>
           <button
+            type="button"
             className="primary-btn"
             disabled={!parentDir.trim() || !projectName.trim()}
             onClick={() =>
@@ -139,10 +376,24 @@ export function NewJavaProjectModal({
                 projectName: projectName.trim(),
                 groupId: groupId.trim() || "com.example",
                 template,
+                minecraft: isMc
+                  ? {
+                      core: mcCore,
+                      mcVersion,
+                      buildTool: mcBuildTool,
+                      mainClass: mcMainClass.trim() || toPascalCase(projectName),
+                      author: mcAuthor.trim() || "Developer",
+                      description:
+                        mcDescription.trim() || "Minecraft plugin built with Velox IDE",
+                      includeCommand: mcIncludeCommand,
+                      includeListener: mcIncludeListener,
+                      includeConfig: mcIncludeConfig,
+                    }
+                  : null,
               })
             }
           >
-            Create &amp; Open
+            {isRu ? "Создать и открыть" : "Create & Open"}
           </button>
         </div>
       </div>

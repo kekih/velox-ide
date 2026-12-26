@@ -1,5 +1,5 @@
 use ignore::WalkBuilder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -447,12 +447,630 @@ pub fn java_inspect_project(
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinecraftPluginOptions {
+    pub core: String,
+    pub mc_version: String,
+    pub build_tool: String,
+    pub main_class: String,
+    pub author: String,
+    pub description: String,
+    #[serde(default = "default_mc_true")]
+    pub include_command: bool,
+    #[serde(default = "default_mc_true")]
+    pub include_listener: bool,
+    #[serde(default = "default_mc_true")]
+    pub include_config: bool,
+}
+
+fn default_mc_true() -> bool {
+    true
+}
+
+fn mc_java_version_for(mc_version: &str, core: &str) -> &'static str {
+    if core == "velocity" || core == "folia" {
+        return "21";
+    }
+    let clean = mc_version.trim();
+    if clean.starts_with("1.21") || clean == "1.20.5" || clean == "1.20.6" {
+        "21"
+    } else if clean.starts_with("1.17")
+        || clean.starts_with("1.18")
+        || clean.starts_with("1.19")
+        || clean.starts_with("1.20")
+    {
+        "17"
+    } else {
+        "1.8"
+    }
+}
+
+fn mc_api_version_for(mc_version: &str) -> Option<String> {
+    let parts: Vec<&str> = mc_version.trim().split('.').collect();
+    if parts.len() >= 2 {
+        let minor = parts[1].parse::<u32>().unwrap_or(0);
+        if minor >= 13 {
+            return Some(format!("{}.{}", parts[0], parts[1]));
+        }
+    }
+    None
+}
+
+fn generate_minecraft_plugin(
+    proj_dir: &Path,
+    clean_name: &str,
+    clean_group: &str,
+    pkg_path: &str,
+    mc: &MinecraftPluginOptions,
+) -> Result<(), String> {
+    let core = mc.core.trim().to_lowercase();
+    let mc_ver = if mc.mc_version.trim().is_empty() {
+        "1.21.4"
+    } else {
+        mc.mc_version.trim()
+    };
+    let main_class = {
+        let sanitized: String = mc
+            .main_class
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if sanitized.is_empty() {
+            "MainPlugin".to_string()
+        } else {
+            sanitized
+        }
+    };
+    let author = if mc.author.trim().is_empty() {
+        "Developer"
+    } else {
+        mc.author.trim()
+    };
+    let desc = if mc.description.trim().is_empty() {
+        "Minecraft plugin created in Velox IDE"
+    } else {
+        mc.description.trim()
+    };
+    let java_ver = mc_java_version_for(mc_ver, &core);
+    let api_ver = mc_api_version_for(mc_ver);
+
+    let main_dir = proj_dir.join("src/main/java").join(pkg_path);
+    let res_dir = proj_dir.join("src/main/resources");
+    fs::create_dir_all(&main_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&res_dir).map_err(|e| e.to_string())?;
+
+    let plugin_id: String = clean_name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let cmd_name: String = clean_name
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let cmd_name = if cmd_name.is_empty() {
+        "veloxcmd".to_string()
+    } else {
+        cmd_name
+    };
+
+    let (repo_id, repo_url, dep_group, dep_artifact, dep_version, needs_sonatype) =
+        match core.as_str() {
+            "spigot" => (
+                "spigotmc-repo",
+                "https://hub.spigotmc.org/nexus/content/repositories/snapshots/",
+                "org.spigotmc",
+                "spigot-api",
+                format!("{mc_ver}-R0.1-SNAPSHOT"),
+                true,
+            ),
+            "purpur" => (
+                "purpurmc-repo",
+                "https://repo.purpurmc.org/snapshots",
+                "org.purpurmc.purpur",
+                "purpur-api",
+                format!("{mc_ver}-R0.1-SNAPSHOT"),
+                false,
+            ),
+            "folia" => (
+                "papermc",
+                "https://repo.papermc.io/repository/maven-public/",
+                "dev.folia",
+                "folia-api",
+                format!("{mc_ver}-R0.1-SNAPSHOT"),
+                false,
+            ),
+            "velocity" => (
+                "papermc",
+                "https://repo.papermc.io/repository/maven-public/",
+                "com.velocitypowered",
+                "velocity-api",
+                "3.4.0-SNAPSHOT".to_string(),
+                false,
+            ),
+            "bungeecord" => (
+                "sonatype",
+                "https://oss.sonatype.org/content/repositories/snapshots/",
+                "net.md-5",
+                "bungeecord-api",
+                "1.21-R0.1-SNAPSHOT".to_string(),
+                false,
+            ),
+            _ => {
+                let minor = mc_ver
+                    .split('.')
+                    .nth(1)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(21);
+                let paper_group = if minor <= 16 {
+                    "com.destroystokyo.paper"
+                } else {
+                    "io.papermc.paper"
+                };
+                (
+                    "papermc",
+                    "https://repo.papermc.io/repository/maven-public/",
+                    paper_group,
+                    "paper-api",
+                    format!("{mc_ver}-R0.1-SNAPSHOT"),
+                    false,
+                )
+            }
+        };
+
+    let build_tool = if mc.build_tool.trim().eq_ignore_ascii_case("gradle") {
+        "gradle"
+    } else {
+        "maven"
+    };
+
+    if build_tool == "maven" {
+        let sonatype_repo = if needs_sonatype {
+            r#"
+        <repository>
+            <id>sonatype</id>
+            <url>https://oss.sonatype.org/content/groups/public/</url>
+        </repository>"#
+        } else {
+            ""
+        };
+        let velocity_proc = if core == "velocity" {
+            r#"
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>com.velocitypowered</groupId>
+                            <artifactId>velocity-api</artifactId>
+                            <version>3.4.0-SNAPSHOT</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>"#
+        } else {
+            r#"
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>"#
+        };
+
+        let pom = format!(
+            r#"<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>{clean_group}</groupId>
+    <artifactId>{clean_name}</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <name>{clean_name}</name>
+    <description>{desc}</description>
+
+    <properties>
+        <maven.compiler.source>{java_ver}</maven.compiler.source>
+        <maven.compiler.target>{java_ver}</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <repositories>
+        <repository>
+            <id>{repo_id}</id>
+            <url>{repo_url}</url>
+        </repository>{sonatype_repo}
+    </repositories>
+
+    <dependencies>
+        <dependency>
+            <groupId>{dep_group}</groupId>
+            <artifactId>{dep_artifact}</artifactId>
+            <version>{dep_version}</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+            </resource>
+        </resources>
+        <plugins>{velocity_proc}
+        </plugins>
+    </build>
+</project>
+"#
+        );
+        fs::write(proj_dir.join("pom.xml"), pom).map_err(|e| e.to_string())?;
+    } else {
+        fs::write(
+            proj_dir.join("settings.gradle"),
+            format!("rootProject.name = '{clean_name}'\n"),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let sonatype_gradle = if needs_sonatype {
+            "\n    maven { url = 'https://oss.sonatype.org/content/groups/public/' }"
+        } else {
+            ""
+        };
+        let velocity_apt = if core == "velocity" {
+            format!("\n    annotationProcessor '{dep_group}:{dep_artifact}:{dep_version}'")
+        } else {
+            String::new()
+        };
+        let java_enum = if java_ver == "1.8" {
+            "VERSION_1_8"
+        } else if java_ver == "17" {
+            "VERSION_17"
+        } else {
+            "VERSION_21"
+        };
+
+        let gradle = format!(
+            r#"plugins {{
+    id 'java'
+}}
+
+group = '{clean_group}'
+version = '1.0.0'
+
+java {{
+    sourceCompatibility = JavaVersion.{java_enum}
+    targetCompatibility = JavaVersion.{java_enum}
+}}
+
+repositories {{
+    mavenCentral()
+    maven {{ url = '{repo_url}' }}{sonatype_gradle}
+}}
+
+dependencies {{
+    compileOnly '{dep_group}:{dep_artifact}:{dep_version}'{velocity_apt}
+}}
+
+tasks.withType(JavaCompile).configureEach {{
+    options.encoding = 'UTF-8'
+}}
+
+processResources {{
+    def props = [version: version]
+    inputs.properties props
+    filteringCharset 'UTF-8'
+    filesMatching(['plugin.yml', 'bungee.yml']) {{
+        expand props
+    }}
+}}
+"#
+        );
+        fs::write(proj_dir.join("build.gradle"), gradle).map_err(|e| e.to_string())?;
+    }
+
+    if core == "velocity" {
+        let cmd_reg = if mc.include_command {
+            let cmd_dir = main_dir.join("commands");
+            fs::create_dir_all(&cmd_dir).map_err(|e| e.to_string())?;
+            let cmd_java = format!(
+                r#"package {clean_group}.commands;
+
+import com.velocitypowered.api.command.SimpleCommand;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+
+public class {main_class}Command implements SimpleCommand {{
+    @Override
+    public void execute(Invocation invocation) {{
+        invocation.source().sendMessage(
+            Component.text("[{clean_name}] Plugin работает!", NamedTextColor.GREEN)
+        );
+    }}
+}}
+"#
+            );
+            fs::write(cmd_dir.join(format!("{main_class}Command.java")), cmd_java)
+                .map_err(|e| e.to_string())?;
+            format!(
+                "        server.getCommandManager().register(\n            server.getCommandManager().metaBuilder(\"{cmd_name}\").build(),\n            new {main_class}Command()\n        );"
+            )
+        } else {
+            String::new()
+        };
+
+        let listener_reg = if mc.include_listener {
+            let lst_dir = main_dir.join("listeners");
+            fs::create_dir_all(&lst_dir).map_err(|e| e.to_string())?;
+            let lst_java = format!(
+                r#"package {clean_group}.listeners;
+
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+
+public class PlayerJoinListener {{
+    @Subscribe
+    public void onPostLogin(PostLoginEvent event) {{
+        event.getPlayer().sendMessage(
+            Component.text("Добро пожаловать на сервер!", NamedTextColor.AQUA)
+        );
+    }}
+}}
+"#
+            );
+            fs::write(lst_dir.join("PlayerJoinListener.java"), lst_java)
+                .map_err(|e| e.to_string())?;
+            "        server.getEventManager().register(this, new PlayerJoinListener());"
+        } else {
+            ""
+        };
+
+        let cmd_imp = if mc.include_command {
+            format!("\nimport {clean_group}.commands.{main_class}Command;")
+        } else {
+            String::new()
+        };
+        let lst_imp = if mc.include_listener {
+            format!("\nimport {clean_group}.listeners.PlayerJoinListener;")
+        } else {
+            String::new()
+        };
+
+        let main_java = format!(
+            r#"package {clean_group};
+
+import com.google.inject.Inject;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.proxy.ProxyServer;
+import org.slf4j.Logger;{cmd_imp}{lst_imp}
+
+@Plugin(
+    id = "{plugin_id}",
+    name = "{clean_name}",
+    version = "1.0.0",
+    description = "{desc}",
+    authors = {{"{author}"}}
+)
+public class {main_class} {{
+    private final ProxyServer server;
+    private final Logger logger;
+
+    @Inject
+    public {main_class}(ProxyServer server, Logger logger) {{
+        this.server = server;
+        this.logger = logger;
+    }}
+
+    @Subscribe
+    public void onProxyInitialization(ProxyInitializeEvent event) {{
+{cmd_reg}
+{listener_reg}
+        logger.info("{clean_name} enabled on Velocity!");
+    }}
+}}
+"#
+        );
+        fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+            .map_err(|e| e.to_string())?;
+    } else if core == "bungeecord" {
+        let bungee_yml = format!(
+            "name: {clean_name}\nmain: {clean_group}.{main_class}\nversion: 1.0.0\nauthor: {author}\ndescription: {desc}\n"
+        );
+        fs::write(res_dir.join("bungee.yml"), bungee_yml).map_err(|e| e.to_string())?;
+
+        let main_java = format!(
+            r#"package {clean_group};
+
+import net.md_5.bungee.api.plugin.Plugin;
+
+public class {main_class} extends Plugin {{
+    @Override
+    public void onEnable() {{
+        getLogger().info("{clean_name} enabled on BungeeCord!");
+    }}
+
+    @Override
+    public void onDisable() {{
+        getLogger().info("{clean_name} disabled.");
+    }}
+}}
+"#
+        );
+        fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+            .map_err(|e| e.to_string())?;
+    } else {
+        // Bukkit-family: Paper / Spigot / Purpur / Folia
+        let api_line = match api_ver {
+            Some(ref av) => format!("api-version: '{av}'\n"),
+            None => String::new(),
+        };
+        let folia_line = if core == "folia" {
+            "folia-supported: true\n"
+        } else {
+            ""
+        };
+        let cmd_yml = if mc.include_command {
+            format!(
+                "\ncommands:\n  {cmd_name}:\n    description: Main command for {clean_name}\n    usage: /{cmd_name}\n"
+            )
+        } else {
+            String::new()
+        };
+
+        let plugin_yml = format!(
+            "name: {clean_name}\nversion: '${{version}}'\nmain: {clean_group}.{main_class}\n{api_line}{folia_line}authors: [{author}]\ndescription: {desc}{cmd_yml}"
+        );
+        fs::write(res_dir.join("plugin.yml"), plugin_yml).map_err(|e| e.to_string())?;
+
+        if mc.include_config {
+            let cfg = format!(
+                "# Конфигурация плагина {clean_name} ({core} {mc_ver})\nenabled: true\nwelcome-message: \"&aДобро пожаловать на сервер, &e%player%&a!\"\n"
+            );
+            fs::write(res_dir.join("config.yml"), cfg).map_err(|e| e.to_string())?;
+        }
+
+        let mut body_init = String::new();
+        let mut extra_imports = String::new();
+
+        if mc.include_config {
+            body_init.push_str("        saveDefaultConfig();\n");
+        }
+        if mc.include_command {
+            let cmd_dir = main_dir.join("commands");
+            fs::create_dir_all(&cmd_dir).map_err(|e| e.to_string())?;
+            let cmd_java = format!(
+                r#"package {clean_group}.commands;
+
+import org.bukkit.ChatColor;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import {clean_group}.{main_class};
+
+public class {main_class}Command implements CommandExecutor {{
+    private final {main_class} plugin;
+
+    public {main_class}Command({main_class} plugin) {{
+        this.plugin = plugin;
+    }}
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {{
+        sender.sendMessage(ChatColor.GREEN + "[{clean_name}] Плагин активен! (v" + plugin.getDescription().getVersion() + ")");
+        return true;
+    }}
+}}
+"#
+            );
+            fs::write(cmd_dir.join(format!("{main_class}Command.java")), cmd_java)
+                .map_err(|e| e.to_string())?;
+            extra_imports.push_str(&format!(
+                "import {clean_group}.commands.{main_class}Command;\n"
+            ));
+            body_init.push_str(&format!(
+                "        if (getCommand(\"{cmd_name}\") != null) {{\n            getCommand(\"{cmd_name}\").setExecutor(new {main_class}Command(this));\n        }}\n"
+            ));
+        }
+
+        if mc.include_listener {
+            let lst_dir = main_dir.join("listeners");
+            fs::create_dir_all(&lst_dir).map_err(|e| e.to_string())?;
+            let lst_java = format!(
+                r#"package {clean_group}.listeners;
+
+import org.bukkit.ChatColor;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import {clean_group}.{main_class};
+
+public class PlayerJoinListener implements Listener {{
+    private final {main_class} plugin;
+
+    public PlayerJoinListener({main_class} plugin) {{
+        this.plugin = plugin;
+    }}
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {{
+        Player player = event.getPlayer();
+        String msg = plugin.getConfig().getString(
+            "welcome-message",
+            "&aДобро пожаловать, %player%!"
+        ).replace("%player%", player.getName());
+        player.sendMessage(ChatColor.translateAlternateColorCodes('&', msg));
+    }}
+}}
+"#
+            );
+            fs::write(lst_dir.join("PlayerJoinListener.java"), lst_java)
+                .map_err(|e| e.to_string())?;
+            extra_imports.push_str(&format!(
+                "import {clean_group}.listeners.PlayerJoinListener;\n"
+            ));
+            body_init.push_str(
+                "        getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);\n",
+            );
+        }
+
+        let folia_sample = if core == "folia" {
+            "\n        getServer().getGlobalRegionScheduler().runDelayed(this, task -> {\n            getLogger().info(\"Folia GlobalRegionScheduler ready!\");\n        }, 20L);"
+        } else {
+            ""
+        };
+
+        let main_java = format!(
+            r#"package {clean_group};
+
+import org.bukkit.plugin.java.JavaPlugin;
+{extra_imports}
+public class {main_class} extends JavaPlugin {{
+    private static {main_class} instance;
+
+    public static {main_class} getInstance() {{
+        return instance;
+    }}
+
+    @Override
+    public void onEnable() {{
+        instance = this;
+{body_init}        getLogger().info("{clean_name} enabled ({core} {mc_ver})!");{folia_sample}
+    }}
+
+    @Override
+    public void onDisable() {{
+        getLogger().info("{clean_name} disabled.");
+        instance = null;
+    }}
+}}
+"#
+        );
+        fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub fn java_create_project(
     parent_dir: String,
     project_name: String,
     group_id: String,
     template: String,
+    minecraft: Option<MinecraftPluginOptions>,
 ) -> Result<String, String> {
     let clean_name = project_name.trim();
     if clean_name.is_empty() {
@@ -468,6 +1086,12 @@ pub fn java_create_project(
     fs::create_dir_all(&proj_dir).map_err(|e| format!("Failed to create project folder: {e}"))?;
 
     match template.as_str() {
+        "minecraft" => {
+            let mc = minecraft.ok_or_else(|| {
+                "Minecraft plugin configuration is required for template 'minecraft'.".to_string()
+            })?;
+            generate_minecraft_plugin(&proj_dir, clean_name, &clean_group, &pkg_path, &mc)?;
+        }
         "maven" => {
             let main_dir = proj_dir.join("src/main/java").join(&pkg_path);
             let test_dir = proj_dir.join("src/test/java").join(&pkg_path);

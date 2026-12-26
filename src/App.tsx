@@ -2352,7 +2352,8 @@ export function App() {
       parentDir: string;
       projectName: string;
       groupId: string;
-      template: "javac" | "maven" | "gradle";
+      template: "javac" | "maven" | "gradle" | "minecraft";
+      minecraft?: import("./types").MinecraftPluginOptions | null;
     }) => {
       try {
         const createdDir = await javaApi.createProject(args);
@@ -2369,7 +2370,11 @@ export function App() {
         setRefreshToken((t) => t + 1);
         const pkgPath = (args.groupId || "com.example").replace(/\./g, "/");
         const entryFile =
-          args.template === "javac"
+          args.template === "minecraft"
+            ? `${createdDir}/src/main/java/${pkgPath}/${
+                args.minecraft?.mainClass || "MainPlugin"
+              }.java`
+            : args.template === "javac"
             ? `${createdDir}/src/${pkgPath}/Main.java`
             : `${createdDir}/src/main/java/${pkgPath}/Main.java`;
         window.setTimeout(() => {
@@ -4837,6 +4842,7 @@ export function App() {
       <NewJavaProjectModal
         open={newProjectModalOpen}
         defaultParentDir={workspacePath ?? ""}
+        language={settings.language}
         onClose={() => setNewProjectModalOpen(false)}
         onCreate={(args) => void handleCreateJavaProject(args)}
       />

@@ -21,6 +21,7 @@ import type {
   LinuxStatus,
   LspServerInfo,
   McpServerSnapshot,
+  MinecraftPluginOptions,
   ProxySettings,
   ProxyTestResult,
   PythonProjectInfo,
@@ -279,8 +280,16 @@ export const javaApi = {
     parentDir: string;
     projectName: string;
     groupId: string;
-    template: "javac" | "maven" | "gradle";
-  }) => invoke<string>("java_create_project", args),
+    template: "javac" | "maven" | "gradle" | "minecraft";
+    minecraft?: MinecraftPluginOptions | null;
+  }) =>
+    invoke<string>("java_create_project", {
+      parentDir: args.parentDir,
+      projectName: args.projectName,
+      groupId: args.groupId,
+      template: args.template,
+      minecraft: args.minecraft ?? null,
+    }),
   runAction: (args: {
     runId: string;
     workspacePath: string;
