@@ -4,6 +4,34 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-26
+
+### 🇷🇺 Русский (ПК Windows/Linux и Android 15+)
+- **Minecraft Мастер в режиме IDEA: Mod, Plugin и Proxy ([IdeaModals.tsx](src/components/IdeaModals.tsx), [java.rs](src-tauri/src/java.rs)):**
+  - В мастере создания проекта добавлен выбор из 3 категорий: **Plugin** (`Paper`, `Purpur`, `Spigot`, `Folia`), **Proxy** (`Velocity`, `BungeeCord`) и **Mod** (`Fabric`, `NeoForge`, `Forge`).
+  - Реализована генерация полноценных Gradle-проектов модов: `Fabric` (`fabric-loom`, `fabric.mod.json`, `ModInitializer`, опциональные команды и listener-ы), `NeoForge` (`net.neoforged.moddev`, `neoforge.mods.toml`, `@Mod`) и `Forge` (`net.minecraftforge.gradle`, `mods.toml`, `@Mod`), с настройкой `Mod ID`, версии Minecraft (`1.8.8` – `1.21.4`) и автоподбором Java 8/17/21.
+- **Свой тёмный поиск и замена по файлу `Ctrl+F` / `Ctrl+H` ([CodeEditor.tsx](src/components/CodeEditor.tsx), [styles.css](src/styles.css)):**
+  - Заменена стандартная серая панель поиска CodeMirror на собственный стилизованный виджет Velox IDE в правом верхнем углу редактора.
+  - Поддерживает поиск (`Ctrl+F`) и замену (`Ctrl+H`), переключение регистра (`Aa`), целого слова (`\b`), RegExp (`.*`), живой счётчик совпадений (`1 / N`), кнопки «Далее»/«Назад» (`Enter` / `Shift+Enter` / `F3`), Replace / Replace All и закрытие по `Esc`.
+- **Исправлен Git (коммит, индекс, Pull/Push, инициализация) ([git.rs](src-tauri/src/git.rs), [GitPanel.tsx](src/components/GitPanel.tsx), [App.tsx](src/App.tsx)):**
+  - Исправлена ошибка, из-за которой коммит не работал или показывал `0` изменений: добавлены `-c safe.directory=*` и `-c core.quotepath=false` для Windows и кириллических путей, корректно парсятся переименования (`R `) и начальная ветка без коммитов.
+  - Если ни один файл не добавлен в индекс вручную, кнопка **Коммит** остаётся активной и автоматически добавляет все изменения (`git add -A`) при коммите, а также подставляет временную подпись автора (`user.name`/`user.email`), если они не настроены в Git.
+  - Добавлены кнопки **Git Init**, **Git Pull** и **Git Push** (с автоматическим `-u origin <branch>`), отображение реальных ошибок Git в панели, постоянная видимость кнопок `Stage`/`Discard` на мобильных и безбраузерное подтверждение сброса изменений.
+- **Двуязычный Telegram Changelog ([build.yml](.github/workflows/build.yml)):**
+  - Уведомления о релизах в Telegram-канале теперь публикуются сразу **на русском и английском языках** с удобным форматированием.
+
+### 🇬🇧 English (Desktop PC & Mobile Android 15+)
+- **IDEA Minecraft Wizard: Mod, Plugin & Proxy Categories ([IdeaModals.tsx](src/components/IdeaModals.tsx), [java.rs](src-tauri/src/java.rs)):**
+  - Expanded Minecraft project creation into 3 categories across Desktop and Android: **Plugin** (`Paper`, `Purpur`, `Spigot`, `Folia`), **Proxy** (`Velocity`, `BungeeCord`), and **Mod** (`Fabric`, `NeoForge`, `Forge`).
+  - Added full Gradle project generators for `Fabric` (`fabric-loom`, `fabric.mod.json`, `ModInitializer`), `NeoForge` (`ModDevGradle`, `neoforge.mods.toml`, `@Mod`), and `Forge` (`MinecraftForge Gradle`, `mods.toml`, `@Mod`) with `Mod ID` and auto-selected Java 8/17/21 toolchains.
+- **Custom Dark `Ctrl+F` / `Ctrl+H` Find & Replace Widget ([CodeEditor.tsx](src/components/CodeEditor.tsx), [styles.css](src/styles.css)):**
+  - Replaced CodeMirror's default light-grey search box with a custom glassmorphic Velox Find & Replace overlay supporting Case (`Aa`), Whole Word (`\b`), Regex (`.*`), live `X / Y` match counter, `Enter` / `Shift+Enter` / `F3` navigation, Replace & Replace All, and `Esc` to close.
+- **Fixed Git Commit, Stage, Push/Pull & Init ([git.rs](src-tauri/src/git.rs), [GitPanel.tsx](src/components/GitPanel.tsx), [App.tsx](src/App.tsx)):**
+  - Fixed Windows ownership and non-ASCII path issues (`-c safe.directory=*`, `-c core.quotepath=false`), unborn branch detection, and one-click auto-staging when committing with an empty index, plus fallback author identity when `user.name`/`user.email` is unset.
+  - Added `git_init`, `git_pull`, `git_push` (with auto `-u origin <branch>`), visible Git error banners, touch-friendly row actions, and an inline Discard confirmation replacing `window.confirm`.
+- **Bilingual RU + EN Telegram Changelogs ([build.yml](.github/workflows/build.yml)):**
+  - Updated GitHub Actions Telegram notifications to format and post full Russian and English release changelogs together.
+
 ## [0.7.0] - 2026-12-26
 
 ### Added (Desktop / PC & Mobile / Android 15+)

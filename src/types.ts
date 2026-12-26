@@ -677,11 +677,25 @@ export interface JarDecompileProgress {
   message: string;
 }
 
+export type MinecraftProjectCategory = "plugin" | "proxy" | "mod";
+
 export interface MinecraftPluginOptions {
-  core: "paper" | "spigot" | "purpur" | "folia" | "velocity" | "bungeecord" | string;
+  category?: MinecraftProjectCategory;
+  core:
+    | "paper"
+    | "spigot"
+    | "purpur"
+    | "folia"
+    | "velocity"
+    | "bungeecord"
+    | "fabric"
+    | "forge"
+    | "neoforge"
+    | string;
   mcVersion: string;
   buildTool: "maven" | "gradle";
   mainClass: string;
+  modId?: string;
   author: string;
   description: string;
   includeCommand: boolean;

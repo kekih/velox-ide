@@ -709,6 +709,13 @@ jobs:
           raw_body = match.group(1).strip() if match else f"Released {ref_name}"
 
           def md_to_tg_html(text: str) -> str:
+              heading_map = {
+                  "Added": "Добавлено / Added",
+                  "Fixed": "Исправлено / Fixed",
+                  "Changed": "Изменено / Changed",
+                  "Improved": "Улучшено / Improved",
+                  "Removed": "Удалено / Removed",
+              }
               out_lines = []
               for raw_line in text.splitlines():
                   line = html.escape(raw_line, quote=False)
@@ -717,8 +724,12 @@ jobs:
                   line = re.sub(r"\*\*([^*\n]+)\*\*", r"<b>\1</b>", line)
                   stripped = line.lstrip()
                   indent = len(line) - len(stripped)
-                  if stripped.startswith("### "):
+                  if stripped.startswith("#### "):
+                      heading = stripped[5:].strip()
+                      out_lines.append(f"<b>• {heading}</b>")
+                  elif stripped.startswith("### "):
                       heading = stripped[4:].strip()
+                      heading = heading_map.get(heading, heading)
                       out_lines.append(f"\n<b>▸ {heading}</b>")
                   elif stripped.startswith("- "):
                       prefix = "  " if indent >= 2 else ""
@@ -737,9 +748,9 @@ jobs:
           release_url = f"https://github.com/{repo}/releases/tag/{ref_name}"
           header = (
               f"🚀 <b>Velox IDE v{html.escape(target_version)}</b> (<code>{html.escape(ref_name)}</code>)\n\n"
-              f"📦 Платформа: {platform_line}\n"
-              f"🔗 <a href=\"{html.escape(release_url)}\">GitHub Release &amp; Скачать</a>\n\n"
-              f"📋 <b>Полный Changelog:</b>\n\n"
+              f"📦 Платформа / Platform: {platform_line}\n"
+              f"🔗 <a href=\"{html.escape(release_url)}\">GitHub Release &amp; Скачать / Download</a>\n\n"
+              f"📋 <b>Полный Changelog (RU &amp; EN):</b>\n\n"
           )
 
           full_text = header + md_to_tg_html(raw_body)

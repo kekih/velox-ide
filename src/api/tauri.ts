@@ -222,8 +222,15 @@ export const gitApi = {
     invoke<void>("git_stage_all", { rootPath }),
   discard: (rootPath: string, filePath: string, untracked: boolean) =>
     invoke<void>("git_discard", { rootPath, filePath, untracked }),
-  commit: (rootPath: string, message: string) =>
-    invoke<string>("git_commit", { rootPath, message }),
+  commit: (rootPath: string, message: string, stageAll?: boolean) =>
+    invoke<string>("git_commit", {
+      rootPath,
+      message,
+      stageAll: stageAll ?? false,
+    }),
+  init: (rootPath: string) => invoke<string>("git_init", { rootPath }),
+  pull: (rootPath: string) => invoke<string>("git_pull", { rootPath }),
+  push: (rootPath: string) => invoke<string>("git_push", { rootPath }),
 };
 
 export const lspApi = {

@@ -1,4 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CaseSensitive,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Regex,
+  Replace,
+  ReplaceAll,
+  WholeWord,
+  X,
+} from "lucide-react";
 import {
   Compartment,
   EditorState,
@@ -33,7 +44,16 @@ import {
   indentOnInput,
   indentUnit,
 } from "@codemirror/language";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import {
+  SearchQuery,
+  findNext,
+  findPrevious,
+  highlightSelectionMatches,
+  replaceAll,
+  replaceNext,
+  search,
+  setSearchQuery,
+} from "@codemirror/search";
 import {
   autocompletion,
   closeBrackets,
@@ -203,10 +223,29 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
   const serverKeyRef = useRef<string | null>(null);
   const fimTimerRef = useRef<number | null>(null);
   const fimSeqRef = useRef(0);
   const isApplyingExternalRef = useRef(false);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [findText, setFindText] = useState("");
+  const [replaceText, setReplaceText] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [useRegexp, setUseRegexp] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [matchStats, setMatchStats] = useState<{
+    current: number;
+    total: number;
+    invalidRegex: boolean;
+  }>({ current: 0, total: 0, invalidRegex: false });
+
+  const findOpenRef = useRef(findOpen);
+  findOpenRef.current = findOpen;
+  const openFindWidgetRef = useRef<(withReplace: boolean, view?: EditorView) => void>(() => {});
+  const stepFindRef = useRef<(dir: "next" | "prev", view?: EditorView) => void>(() => {});
 
   const langCompartment = useRef(new Compartment());
   const themeCompartment = useRef(new Compartment());
@@ -402,6 +441,7 @@ export function CodeEditor({
           EditorState.tabSize.of(currentSettings.editorTabSize),
           indentUnit.of(" ".repeat(currentSettings.editorTabSize)),
         ]),
+        search(),
         highlightSelectionMatches(),
         themeCompartment.current.of(
           createCodeMirrorThemeExtension(currentSettings)
@@ -414,6 +454,44 @@ export function CodeEditor({
             run: () => {
               onSaveRef.current();
               return true;
+            },
+          },
+          {
+            key: "Mod-f",
+            run: (view) => {
+              openFindWidgetRef.current(false, view);
+              return true;
+            },
+          },
+          {
+            key: "Mod-h",
+            run: (view) => {
+              openFindWidgetRef.current(true, view);
+              return true;
+            },
+          },
+          {
+            key: "F3",
+            run: (view) => {
+              stepFindRef.current("next", view);
+              return true;
+            },
+          },
+          {
+            key: "Shift-F3",
+            run: (view) => {
+              stepFindRef.current("prev", view);
+              return true;
+            },
+          },
+          {
+            key: "Escape",
+            run: () => {
+              if (findOpenRef.current) {
+                setFindOpen(false);
+                return true;
+              }
+              return false;
             },
           },
           {
@@ -439,7 +517,6 @@ export function CodeEditor({
           indentWithTab,
           ...closeBracketsKeymap,
           ...defaultKeymap,
-          ...searchKeymap,
           ...historyKeymap,
           ...foldKeymap,
           ...completionKeymap,
@@ -741,5 +818,297 @@ export function CodeEditor({
     view.focus();
   }, [jumpLine, jumpCol, tabId]);
 
-  return <div ref={hostRef} className="codemirror-host" />;
+  const buildCurrentQuery = useCallback(
+    (activeSearch = findText) =>
+      new SearchQuery({
+        search: findOpen ? activeSearch : "",
+        replace: replaceText,
+        caseSensitive,
+        regexp: useRegexp,
+        wholeWord,
+      }),
+    [findOpen, findText, replaceText, caseSensitive, useRegexp, wholeWord]
+  );
+
+  const syncMatchStats = useCallback(
+    (view: EditorView, query: SearchQuery) => {
+      if (!findOpen || !query.search) {
+        setMatchStats({ current: 0, total: 0, invalidRegex: false });
+        return;
+      }
+      if (!query.valid) {
+        setMatchStats({ current: 0, total: 0, invalidRegex: true });
+        return;
+      }
+      try {
+        const cursor = query.getCursor(view.state.doc);
+        const sel = view.state.selection.main;
+        let total = 0;
+        let current = 0;
+        let step = cursor.next();
+        while (!step.done) {
+          total += 1;
+          const m = step.value;
+          if (m.from === sel.from && m.to === sel.to) {
+            current = total;
+          }
+          if (total >= 9999) break;
+          step = cursor.next();
+        }
+        setMatchStats({ current, total, invalidRegex: false });
+      } catch {
+        setMatchStats({ current: 0, total: 0, invalidRegex: true });
+      }
+    },
+    [findOpen]
+  );
+
+  const openFindWidget = useCallback((withReplace: boolean, view?: EditorView) => {
+    const targetView = view ?? viewRef.current;
+    if (targetView) {
+      const sel = targetView.state.selection.main;
+      if (!sel.empty && sel.to - sel.from <= 120) {
+        const selected = targetView.state.doc.sliceString(sel.from, sel.to);
+        if (!selected.includes("\n") && !selected.includes("\r")) {
+          setFindText(selected);
+        }
+      }
+    }
+    setFindOpen(true);
+    if (withReplace) {
+      setReplaceOpen(true);
+    }
+    window.setTimeout(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    }, 0);
+  }, []);
+
+  const closeFindWidget = useCallback(() => {
+    setFindOpen(false);
+    viewRef.current?.focus();
+  }, []);
+
+  const handleFindStep = useCallback(
+    (dir: "next" | "prev", explicitView?: EditorView) => {
+      const view = explicitView ?? viewRef.current;
+      if (!view) return;
+      if (!findOpen) {
+        openFindWidget(false, view);
+        return;
+      }
+      const query = buildCurrentQuery();
+      if (!query.search || !query.valid) return;
+      view.dispatch({ effects: setSearchQuery.of(query) });
+      if (dir === "next") {
+        findNext(view);
+      } else {
+        findPrevious(view);
+      }
+      syncMatchStats(view, query);
+    },
+    [findOpen, buildCurrentQuery, openFindWidget, syncMatchStats]
+  );
+
+  openFindWidgetRef.current = openFindWidget;
+  stepFindRef.current = handleFindStep;
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const query = buildCurrentQuery();
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    syncMatchStats(view, query);
+  }, [buildCurrentQuery, syncMatchStats, content, tabId]);
+
+  const handleReplaceOne = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const query = buildCurrentQuery();
+    if (!query.search || !query.valid) return;
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    replaceNext(view);
+    syncMatchStats(view, query);
+  }, [buildCurrentQuery, syncMatchStats]);
+
+  const handleReplaceAllMatches = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const query = buildCurrentQuery();
+    if (!query.search || !query.valid) return;
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    replaceAll(view);
+    syncMatchStats(view, query);
+  }, [buildCurrentQuery, syncMatchStats]);
+
+  const isRu = settings.language === "ru";
+
+  return (
+    <div className="velox-codemirror-wrap">
+      {findOpen && (
+        <div
+          className="velox-find-widget"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              closeFindWidget();
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "h") {
+              e.preventDefault();
+              setReplaceOpen((prev) => !prev);
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="velox-find-expand-btn"
+            onClick={() => setReplaceOpen((prev) => !prev)}
+            title={isRu ? "Показать/скрыть замену (Ctrl+H)" : "Toggle Replace (Ctrl+H)"}
+          >
+            {replaceOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+
+          <div className="velox-find-rows">
+            <div className="velox-find-row">
+              <div
+                className={`velox-find-input-box ${
+                  matchStats.invalidRegex ? "is-invalid" : ""
+                }`}
+              >
+                <input
+                  ref={findInputRef}
+                  type="text"
+                  className="velox-find-input"
+                  value={findText}
+                  onChange={(e) => setFindText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleFindStep(e.shiftKey ? "prev" : "next");
+                    }
+                  }}
+                  placeholder={isRu ? "Найти в файле..." : "Find in file..."}
+                />
+                <div className="velox-find-flags">
+                  <button
+                    type="button"
+                    className={`velox-find-flag-btn ${caseSensitive ? "active" : ""}`}
+                    onClick={() => setCaseSensitive((v) => !v)}
+                    title={isRu ? "Учитывать регистр" : "Match Case"}
+                  >
+                    <CaseSensitive size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`velox-find-flag-btn ${wholeWord ? "active" : ""}`}
+                    onClick={() => setWholeWord((v) => !v)}
+                    title={isRu ? "Слово целиком" : "Match Whole Word"}
+                  >
+                    <WholeWord size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`velox-find-flag-btn ${useRegexp ? "active" : ""}`}
+                    onClick={() => setUseRegexp((v) => !v)}
+                    title={isRu ? "Регулярное выражение" : "Use Regular Expression"}
+                  >
+                    <Regex size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <span
+                className={`velox-find-counter ${
+                  findText && matchStats.total === 0 ? "is-empty" : ""
+                }`}
+              >
+                {matchStats.invalidRegex
+                  ? isRu
+                    ? "Ошибка RegExp"
+                    : "Invalid regex"
+                  : !findText
+                  ? "0 / 0"
+                  : matchStats.total === 0
+                  ? isRu
+                    ? "Не найдено"
+                    : "No results"
+                  : `${matchStats.current || 1} / ${matchStats.total}${
+                      matchStats.total >= 9999 ? "+" : ""
+                    }`}
+              </span>
+
+              <div className="velox-find-actions">
+                <button
+                  type="button"
+                  className="velox-find-icon-btn"
+                  disabled={!findText || matchStats.total === 0}
+                  onClick={() => handleFindStep("prev")}
+                  title={isRu ? "Предыдущее (Shift+Enter)" : "Previous Match (Shift+Enter)"}
+                >
+                  <ChevronUp size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="velox-find-icon-btn"
+                  disabled={!findText || matchStats.total === 0}
+                  onClick={() => handleFindStep("next")}
+                  title={isRu ? "Следующее (Enter)" : "Next Match (Enter)"}
+                >
+                  <ChevronDown size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="velox-find-icon-btn"
+                  onClick={closeFindWidget}
+                  title={isRu ? "Закрыть (Esc)" : "Close (Esc)"}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            {replaceOpen && (
+              <div className="velox-find-row">
+                <div className="velox-find-input-box">
+                  <input
+                    type="text"
+                    className="velox-find-input"
+                    value={replaceText}
+                    onChange={(e) => setReplaceText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleReplaceOne();
+                      }
+                    }}
+                    placeholder={isRu ? "Заменить на..." : "Replace with..."}
+                  />
+                </div>
+                <div className="velox-find-actions">
+                  <button
+                    type="button"
+                    className="velox-find-icon-btn"
+                    disabled={!findText || matchStats.total === 0}
+                    onClick={handleReplaceOne}
+                    title={isRu ? "Заменить (Enter)" : "Replace (Enter)"}
+                  >
+                    <Replace size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="velox-find-icon-btn"
+                    disabled={!findText || matchStats.total === 0}
+                    onClick={handleReplaceAllMatches}
+                    title={isRu ? "Заменить все" : "Replace All"}
+                  >
+                    <ReplaceAll size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      <div ref={hostRef} className="codemirror-host" />
+    </div>
+  );
 }

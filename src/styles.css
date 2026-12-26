@@ -696,13 +696,15 @@ button:disabled {
 }
 
 .git-row-actions {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 2px;
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
 }
 
 .git-file-row:hover .git-row-actions {
-  display: flex;
+  opacity: 1;
 }
 
 .git-status-letter {
@@ -6598,4 +6600,193 @@ button,
   .kb-editor-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Custom Velox Find & Replace Widget (Ctrl+F / Ctrl+H) */
+.velox-codemirror-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.velox-find-widget {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px;
+  max-width: calc(100% - 24px);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px);
+  animation: veloxFindSlideIn 0.14s ease-out;
+}
+
+@keyframes veloxFindSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.velox-find-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.velox-find-expand-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.velox-find-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.velox-find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.velox-find-input-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 210px;
+  max-width: 290px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  transition: border-color 0.15s ease;
+}
+
+.velox-find-input-box:focus-within {
+  border-color: var(--accent);
+}
+
+.velox-find-input-box.is-invalid {
+  border-color: var(--red, #ef4444);
+}
+
+.velox-find-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  outline: none;
+}
+
+.velox-find-flags {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.velox-find-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--text-muted);
+}
+
+.velox-find-flag-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.velox-find-flag-btn.active {
+  color: var(--accent);
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+}
+
+.velox-find-counter {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  min-width: 64px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.velox-find-counter.is-empty {
+  color: var(--red, #f87171);
+}
+
+.velox-find-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.velox-find-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+
+.velox-find-icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.velox-find-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.codemirror-host .cm-searchMatch {
+  background-color: rgba(234, 179, 8, 0.28);
+  outline: 1px solid rgba(234, 179, 8, 0.55);
+  border-radius: 2px;
+}
+
+.codemirror-host .cm-searchMatch-selected {
+  background-color: rgba(249, 115, 22, 0.45);
+  outline: 1px solid rgba(251, 146, 60, 0.9);
+}
+
+.git-error-banner {
+  margin: 8px 10px 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
 }

@@ -813,7 +813,11 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
         "git_commit" => to_json(git::git_commit(
             s_req(&args, "rootPath")?,
             s_req(&args, "message")?,
+            args.get("stageAll").and_then(|v| v.as_bool()),
         )),
+        "git_init" => to_json(git::git_init(s_req(&args, "rootPath")?)),
+        "git_pull" => to_json(git::git_pull(s_req(&args, "rootPath")?)),
+        "git_push" => to_json(git::git_push(s_req(&args, "rootPath")?)),
 
         // GitHub Account & Repo Manager
         "github_auth_status" => Ok(serde_json::to_value(github::github_auth_status(

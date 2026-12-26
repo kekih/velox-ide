@@ -207,6 +207,7 @@ export function App() {
   const [quickOpenVisible, setQuickOpenVisible] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<QuickFileItem[]>([]);
   const [gitStatus, setGitStatus] = useState<GitStatusSummary | null>(null);
+  const [gitError, setGitError] = useState<string | null>(null);
   const [diagnosticsByFile, setDiagnosticsByFile] = useState<
     Record<string, LspDiagnosticItem[]>
   >({});
@@ -611,15 +612,32 @@ export function App() {
   const refreshGit = useCallback(async () => {
     if (!workspacePath) {
       setGitStatus(null);
+      setGitError(null);
       return;
     }
     try {
       const status = await gitApi.status(workspacePath);
       setGitStatus(status);
-    } catch {
+      setGitError(null);
+    } catch (err) {
       setGitStatus(null);
+      setGitError(String(err));
     }
   }, [workspacePath]);
+
+  useEffect(() => {
+    if (sidebarOpen && sidebarView === "git") {
+      void refreshGit();
+    }
+  }, [sidebarOpen, sidebarView, refreshGit]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshGit();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshGit]);
 
   const refreshWorkspaceIndex = useCallback(async () => {
     if (!workspacePath) {
@@ -3203,6 +3221,7 @@ export function App() {
           <GitPanel
             workspacePath={workspacePath}
             gitStatus={gitStatus}
+            gitError={gitError}
             language={settings.language}
             onRefresh={() => void refreshGit()}
             onOpenDiff={(p, staged) => void openDiffTab(p, staged)}

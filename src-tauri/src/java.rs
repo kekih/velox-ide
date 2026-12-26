@@ -450,10 +450,14 @@ pub fn java_inspect_project(
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MinecraftPluginOptions {
+    #[serde(default)]
+    pub category: Option<String>,
     pub core: String,
     pub mc_version: String,
     pub build_tool: String,
     pub main_class: String,
+    #[serde(default)]
+    pub mod_id: Option<String>,
     pub author: String,
     pub description: String,
     #[serde(default = "default_mc_true")]
@@ -556,6 +560,421 @@ fn generate_minecraft_plugin(
     } else {
         cmd_name
     };
+
+    let mod_id = {
+        let raw_id = mc.mod_id.as_deref().unwrap_or(clean_name);
+        let cleaned: String = raw_id
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let trimmed = cleaned.trim_matches('_').to_string();
+        if trimmed.is_empty() {
+            "velox_mod".to_string()
+        } else {
+            trimmed
+        }
+    };
+
+    if matches!(core.as_str(), "fabric" | "neoforge" | "forge") {
+        let java_enum = if java_ver == "1.8" {
+            "VERSION_1_8"
+        } else if java_ver == "17" {
+            "VERSION_17"
+        } else {
+            "VERSION_21"
+        };
+        let java_int = if java_ver == "1.8" { "8" } else { java_ver };
+
+        if core == "fabric" {
+            let fabric_api_ver = match mc_ver {
+                "1.21.4" => "0.115.0+1.21.4",
+                "1.21.3" => "0.114.0+1.21.3",
+                "1.21.1" => "0.115.0+1.21.1",
+                "1.20.6" => "0.100.8+1.20.6",
+                "1.20.4" => "0.97.2+1.20.4",
+                "1.20.1" => "0.92.5+1.20.1",
+                "1.19.4" => "0.87.2+1.19.4",
+                "1.18.2" => "0.77.0+1.18.2",
+                "1.16.5" => "0.42.0+1.16",
+                _ => "0.115.0+1.21.4",
+            };
+
+            let settings_gradle = format!(
+                r#"pluginManagement {{
+    repositories {{
+        maven {{
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+        }}
+        mavenCentral()
+        gradlePluginPortal()
+    }}
+}}
+
+rootProject.name = '{clean_name}'
+"#
+            );
+            fs::write(proj_dir.join("settings.gradle"), settings_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let gradle_props = format!(
+                "org.gradle.jvmargs=-Xmx2G\nminecraft_version={mc_ver}\nloader_version=0.16.10\nfabric_version={fabric_api_ver}\nmod_version=1.0.0\nmaven_group={clean_group}\narchives_base_name={mod_id}\n"
+            );
+            fs::write(proj_dir.join("gradle.properties"), gradle_props)
+                .map_err(|e| e.to_string())?;
+
+            let build_gradle = format!(
+                r#"plugins {{
+    id 'fabric-loom' version '1.9-SNAPSHOT'
+    id 'maven-publish'
+}}
+
+version = project.mod_version
+group = project.maven_group
+
+base {{
+    archivesName = project.archives_base_name
+}}
+
+repositories {{
+    maven {{ url = 'https://maven.fabricmc.net/' }}
+}}
+
+dependencies {{
+    minecraft "com.mojang:minecraft:${{project.minecraft_version}}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${{project.loader_version}}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${{project.fabric_version}}"
+}}
+
+processResources {{
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {{
+        expand "version": project.version
+    }}
+}}
+
+tasks.withType(JavaCompile).configureEach {{
+    it.options.release = {java_int}
+}}
+
+java {{
+    sourceCompatibility = JavaVersion.{java_enum}
+    targetCompatibility = JavaVersion.{java_enum}
+}}
+"#
+            );
+            fs::write(proj_dir.join("build.gradle"), build_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let fabric_json = format!(
+                r#"{{
+  "schemaVersion": 1,
+  "id": "{mod_id}",
+  "version": "${{version}}",
+  "name": "{clean_name}",
+  "description": "{desc}",
+  "authors": ["{author}"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {{
+    "main": ["{clean_group}.{main_class}"]
+  }},
+  "depends": {{
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~{mc_ver}",
+    "java": ">={java_int}",
+    "fabric-api": "*"
+  }}
+}}
+"#
+            );
+            fs::write(res_dir.join("fabric.mod.json"), fabric_json)
+                .map_err(|e| e.to_string())?;
+
+            let cmd_block = if mc.include_command {
+                format!(
+                    r#"        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {{
+            dispatcher.register(Commands.literal("{cmd_name}")
+                .executes(ctx -> {{
+                    ctx.getSource().sendSuccess(() -> Component.literal("[{clean_name}] Fabric mod active!"), false);
+                    return 1;
+                }}));
+        }});
+"#
+                )
+            } else {
+                String::new()
+            };
+            let cmd_import = if mc.include_command {
+                "import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;\nimport net.minecraft.commands.Commands;\nimport net.minecraft.network.chat.Component;\n"
+            } else {
+                ""
+            };
+            let lst_block = if mc.include_listener {
+                format!(
+                    r#"        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {{
+            LOGGER.info("Player {{}} joined!", handler.getPlayer().getName().getString());
+        }});
+"#
+                )
+            } else {
+                String::new()
+            };
+            let lst_import = if mc.include_listener {
+                "import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;\n"
+            } else {
+                ""
+            };
+
+            let main_java = format!(
+                r#"package {clean_group};
+
+import net.fabricmc.api.ModInitializer;
+{cmd_import}{lst_import}import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class {main_class} implements ModInitializer {{
+    public static final String MOD_ID = "{mod_id}";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    @Override
+    public void onInitialize() {{
+{cmd_block}{lst_block}        LOGGER.info("{clean_name} (Fabric {mc_ver}) initialized!");
+    }}
+}}
+"#
+            );
+            fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+                .map_err(|e| e.to_string())?;
+        } else if core == "neoforge" {
+            let neo_ver = match mc_ver {
+                "1.21.4" => "21.4.124",
+                "1.21.3" => "21.3.66",
+                "1.21.1" => "21.1.169",
+                "1.20.6" => "20.6.119",
+                "1.20.4" => "20.4.237",
+                _ => "21.4.124",
+            };
+            let settings_gradle = format!(
+                r#"pluginManagement {{
+    repositories {{
+        mavenLocal()
+        gradlePluginPortal()
+        maven {{ url = 'https://maven.neoforged.net/releases' }}
+    }}
+}}
+
+rootProject.name = '{clean_name}'
+"#
+            );
+            fs::write(proj_dir.join("settings.gradle"), settings_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let build_gradle = format!(
+                r#"plugins {{
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.78'
+}}
+
+version = '1.0.0'
+group = '{clean_group}'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of({java_int})
+
+neoForge {{
+    version = '{neo_ver}'
+}}
+
+repositories {{
+    mavenCentral()
+}}
+"#
+            );
+            fs::write(proj_dir.join("build.gradle"), build_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let meta_dir = res_dir.join("META-INF");
+            fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
+            let mods_toml = format!(
+                r#"modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="{mod_id}"
+version="1.0.0"
+displayName="{clean_name}"
+authors="{author}"
+description='''{desc}'''
+
+[[dependencies.{mod_id}]]
+    modId="neoforge"
+    type="required"
+    versionRange="[20.4,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.{mod_id}]]
+    modId="minecraft"
+    type="required"
+    versionRange="[{mc_ver},)"
+    ordering="NONE"
+    side="BOTH"
+"#
+            );
+            fs::write(meta_dir.join("neoforge.mods.toml"), mods_toml)
+                .map_err(|e| e.to_string())?;
+
+            let main_java = format!(
+                r#"package {clean_group};
+
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+@Mod({main_class}.MODID)
+public class {main_class} {{
+    public static final String MODID = "{mod_id}";
+    private static final Logger LOGGER = LoggerFactory.getLogger(MODID);
+
+    public {main_class}(IEventBus modEventBus) {{
+        modEventBus.addListener(this::commonSetup);
+        LOGGER.info("{clean_name} (NeoForge {mc_ver}) loaded!");
+    }}
+
+    private void commonSetup(final FMLCommonSetupEvent event) {{
+        LOGGER.info("{clean_name} common setup complete.");
+    }}
+}}
+"#
+            );
+            fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+                .map_err(|e| e.to_string())?;
+        } else {
+            // Forge
+            let forge_ver = match mc_ver {
+                "1.21.4" => "1.21.4-54.1.0",
+                "1.21.3" => "1.21.3-53.0.23",
+                "1.21.1" => "1.21.1-52.0.38",
+                "1.20.6" => "1.20.6-50.1.32",
+                "1.20.4" => "1.20.4-49.1.0",
+                "1.20.1" => "1.20.1-47.3.0",
+                "1.19.4" => "1.19.4-45.3.0",
+                "1.18.2" => "1.18.2-40.2.21",
+                "1.16.5" => "1.16.5-36.2.42",
+                _ => "1.20.1-47.3.0",
+            };
+            let settings_gradle = format!(
+                r#"pluginManagement {{
+    repositories {{
+        gradlePluginPortal()
+        maven {{
+            name = 'MinecraftForge'
+            url = 'https://maven.minecraftforge.net/'
+        }}
+    }}
+}}
+
+rootProject.name = '{clean_name}'
+"#
+            );
+            fs::write(proj_dir.join("settings.gradle"), settings_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let build_gradle = format!(
+                r#"plugins {{
+    id 'java'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}}
+
+group = '{clean_group}'
+version = '1.0.0'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of({java_int})
+
+minecraft {{
+    mappings channel: 'official', version: '{mc_ver}'
+}}
+
+repositories {{
+    maven {{ url = 'https://maven.minecraftforge.net/' }}
+    mavenCentral()
+}}
+
+dependencies {{
+    minecraft 'net.minecraftforge:forge:{forge_ver}'
+}}
+"#
+            );
+            fs::write(proj_dir.join("build.gradle"), build_gradle)
+                .map_err(|e| e.to_string())?;
+
+            let meta_dir = res_dir.join("META-INF");
+            fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
+            let mods_toml = format!(
+                r#"modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="{mod_id}"
+version="1.0.0"
+displayName="{clean_name}"
+authors="{author}"
+description='''{desc}'''
+
+[[dependencies.{mod_id}]]
+    modId="forge"
+    mandatory=true
+    versionRange="[40,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.{mod_id}]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[{mc_ver},)"
+    ordering="NONE"
+    side="BOTH"
+"#
+            );
+            fs::write(meta_dir.join("mods.toml"), mods_toml)
+                .map_err(|e| e.to_string())?;
+
+            let main_java = format!(
+                r#"package {clean_group};
+
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+@Mod({main_class}.MODID)
+public class {main_class} {{
+    public static final String MODID = "{mod_id}";
+    private static final Logger LOGGER = LoggerFactory.getLogger(MODID);
+
+    public {main_class}(FMLJavaModLoadingContext context) {{
+        context.getModEventBus().addListener(this::commonSetup);
+        LOGGER.info("{clean_name} (Forge {mc_ver}) initialized!");
+    }}
+
+    private void commonSetup(final FMLCommonSetupEvent event) {{
+        LOGGER.info("{clean_name} common setup complete.");
+    }}
+}}
+"#
+            );
+            fs::write(main_dir.join(format!("{main_class}.java")), main_java)
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
 
     let (repo_id, repo_url, dep_group, dep_artifact, dep_version, needs_sonatype) =
         match core.as_str() {

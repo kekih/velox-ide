@@ -9,7 +9,12 @@ import {
   X,
 } from "lucide-react";
 import { pickWorkspaceFolder } from "../api/tauri";
-import type { MinecraftPluginOptions, QuickFileItem, UiLanguage } from "../types";
+import type {
+  MinecraftPluginOptions,
+  MinecraftProjectCategory,
+  QuickFileItem,
+  UiLanguage,
+} from "../types";
 import {
   type JavaGenAction,
   type JavaNewKind,
@@ -30,14 +35,35 @@ interface NewJavaProjectModalProps {
   }) => void;
 }
 
-const MC_CORES: Array<{ id: MinecraftPluginOptions["core"]; label: string; hint: string }> = [
-  { id: "paper", label: "Paper", hint: "PaperMC API" },
-  { id: "spigot", label: "Spigot", hint: "SpigotMC API" },
-  { id: "purpur", label: "Purpur", hint: "Purpur API" },
-  { id: "folia", label: "Folia", hint: "Regionized Paper" },
-  { id: "velocity", label: "Velocity", hint: "Modern Proxy" },
-  { id: "bungeecord", label: "BungeeCord", hint: "Proxy API" },
-];
+const MC_CORES_BY_CATEGORY: Record<
+  MinecraftProjectCategory,
+  Array<{ id: MinecraftPluginOptions["core"]; label: string; hint: string }>
+> = {
+  plugin: [
+    { id: "paper", label: "Paper", hint: "PaperMC API" },
+    { id: "purpur", label: "Purpur", hint: "Purpur API" },
+    { id: "spigot", label: "Spigot", hint: "SpigotMC API" },
+    { id: "folia", label: "Folia", hint: "Regionized Paper" },
+  ],
+  proxy: [
+    { id: "velocity", label: "Velocity", hint: "Modern Proxy API" },
+    { id: "bungeecord", label: "BungeeCord", hint: "Waterfall / BungeeCord API" },
+  ],
+  mod: [
+    { id: "fabric", label: "Fabric", hint: "Fabric Loom + Fabric API" },
+    { id: "neoforge", label: "NeoForge", hint: "NeoForge ModDevGradle" },
+    { id: "forge", label: "Forge", hint: "MinecraftForge Gradle" },
+  ],
+};
+
+function toModId(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return "velox_mod";
+  return /^[a-z]/.test(cleaned) ? cleaned : `mod_${cleaned}`;
+}
 
 const MC_VERSIONS = [
   "1.21.4",
@@ -78,12 +104,14 @@ export function NewJavaProjectModal({
   const [groupId, setGroupId] = useState("com.example");
   const [template, setTemplate] = useState<"javac" | "maven" | "gradle" | "minecraft">("maven");
 
+  const [mcCategory, setMcCategory] = useState<MinecraftProjectCategory>("plugin");
   const [mcCore, setMcCore] = useState<MinecraftPluginOptions["core"]>("paper");
   const [mcVersion, setMcVersion] = useState("1.21.4");
   const [mcBuildTool, setMcBuildTool] = useState<"maven" | "gradle">("maven");
-  const [mcMainClass, setMcMainClass] = useState("MyPlugin");
+  const [mcMainClass, setMcMainClass] = useState("VeloxPlugin");
+  const [mcModId, setMcModId] = useState("velox_mod");
   const [mcAuthor, setMcAuthor] = useState("Developer");
-  const [mcDescription, setMcDescription] = useState("Minecraft plugin built with Velox IDE");
+  const [mcDescription, setMcDescription] = useState("Minecraft project built with Velox IDE");
   const [mcIncludeCommand, setMcIncludeCommand] = useState(true);
   const [mcIncludeListener, setMcIncludeListener] = useState(true);
   const [mcIncludeConfig, setMcIncludeConfig] = useState(true);
@@ -115,8 +143,8 @@ export function NewJavaProjectModal({
             <span>
               {isMc
                 ? isRu
-                  ? "Новый Minecraft Плагин (IDEA Wizard)"
-                  : "New Minecraft Plugin (IDEA Wizard)"
+                  ? "Новый Minecraft проект (Mod / Plugin / Proxy)"
+                  : "New Minecraft Project (Mod / Plugin / Proxy)"
                 : isRu
                 ? "Новый Java проект (IntelliJ IDEA Wizard)"
                 : "New Java Project (IntelliJ IDEA Wizard)"}
@@ -136,7 +164,7 @@ export function NewJavaProjectModal({
                   ["maven", "Maven (pom.xml + JUnit 5)"],
                   ["gradle", "Gradle (build.gradle + App)"],
                   ["javac", "Pure Java (JDK src/)"],
-                  ["minecraft", isRu ? "Minecraft Плагин" : "Minecraft Plugin"],
+                  ["minecraft", "Minecraft (Mod / Plugin / Proxy)"],
                 ] as const
               ).map(([id, lbl]) => (
                 <button
@@ -148,6 +176,7 @@ export function NewJavaProjectModal({
                     if (id === "minecraft" && projectName === "demo-java-app") {
                       setProjectName("VeloxPlugin");
                       setMcMainClass("VeloxPlugin");
+                      setMcModId("velox_plugin");
                     }
                   }}
                 >
@@ -160,14 +189,73 @@ export function NewJavaProjectModal({
           {isMc && (
             <>
               <label className="idea-field">
-                <span>{isRu ? "Ядро сервера" : "Server Core / Platform"}</span>
+                <span>{isRu ? "Категория Minecraft" : "Minecraft Type"}</span>
                 <div className="idea-kind-row">
-                  {MC_CORES.map((c) => (
+                  {(
+                    [
+                      ["plugin", isRu ? "Plugin (Paper / Purpur / Spigot / Folia)" : "Plugin (Server)"],
+                      ["proxy", isRu ? "Proxy (Velocity / BungeeCord)" : "Proxy (Network)"],
+                      ["mod", isRu ? "Mod (Fabric / NeoForge / Forge)" : "Mod (Client/Server)"],
+                    ] as const
+                  ).map(([cat, lbl]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`idea-choice-pill ${mcCategory === cat ? "selected" : ""}`}
+                      onClick={() => {
+                        setMcCategory(cat);
+                        const firstCore = MC_CORES_BY_CATEGORY[cat][0].id;
+                        setMcCore(firstCore);
+                        if (cat === "mod") {
+                          setMcBuildTool("gradle");
+                          if (projectName === "VeloxPlugin" || projectName === "demo-java-app") {
+                            setProjectName("VeloxMod");
+                            setMcMainClass("VeloxMod");
+                            setMcModId("velox_mod");
+                          }
+                        } else if (cat === "proxy") {
+                          if (projectName === "VeloxMod" || projectName === "demo-java-app") {
+                            setProjectName("VeloxProxy");
+                            setMcMainClass("VeloxProxy");
+                          }
+                        } else if (projectName === "VeloxMod") {
+                          setProjectName("VeloxPlugin");
+                          setMcMainClass("VeloxPlugin");
+                        }
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </label>
+
+              <label className="idea-field">
+                <span>
+                  {mcCategory === "mod"
+                    ? isRu
+                      ? "Мод-лоадер"
+                      : "Mod Loader"
+                    : mcCategory === "proxy"
+                    ? isRu
+                      ? "Прокси-ядро"
+                      : "Proxy Core"
+                    : isRu
+                    ? "Ядро сервера"
+                    : "Server Core"}
+                </span>
+                <div className="idea-kind-row">
+                  {MC_CORES_BY_CATEGORY[mcCategory].map((c) => (
                     <button
                       key={c.id}
                       type="button"
                       className={`idea-choice-pill ${mcCore === c.id ? "selected" : ""}`}
-                      onClick={() => setMcCore(c.id)}
+                      onClick={() => {
+                        setMcCore(c.id);
+                        if (mcCategory === "mod") {
+                          setMcBuildTool("gradle");
+                        }
+                      }}
                       title={c.hint}
                     >
                       {c.label}
@@ -206,6 +294,14 @@ export function NewJavaProjectModal({
                       <button
                         key={bt}
                         type="button"
+                        disabled={mcCategory === "mod" && bt === "maven"}
+                        title={
+                          mcCategory === "mod" && bt === "maven"
+                            ? isRu
+                              ? "Моды собираются через Gradle (Loom / NeoGradle / ForgeGradle)"
+                              : "Mods use Gradle (Loom / NeoGradle / ForgeGradle)"
+                            : undefined
+                        }
                         className={`idea-choice-pill ${
                           mcBuildTool === bt ? "selected" : ""
                         }`}
@@ -223,7 +319,12 @@ export function NewJavaProjectModal({
           <div
             style={
               isMc
-                ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }
+                ? {
+                    display: "grid",
+                    gridTemplateColumns:
+                      mcCategory === "mod" ? "1fr 1fr 1fr" : "1fr 1fr",
+                    gap: "10px",
+                  }
                 : undefined
             }
           >
@@ -238,6 +339,9 @@ export function NewJavaProjectModal({
                   setProjectName(v);
                   if (isMc) {
                     setMcMainClass(toPascalCase(v));
+                    if (mcCategory === "mod") {
+                      setMcModId(toModId(v));
+                    }
                   }
                 }}
               />
@@ -251,7 +355,20 @@ export function NewJavaProjectModal({
                   className="setting-text-input"
                   value={mcMainClass}
                   onChange={(e) => setMcMainClass(e.target.value)}
-                  placeholder="MyPlugin"
+                  placeholder="VeloxMod"
+                />
+              </label>
+            )}
+
+            {isMc && mcCategory === "mod" && (
+              <label className="idea-field">
+                <span>Mod ID</span>
+                <input
+                  type="text"
+                  className="setting-text-input"
+                  value={mcModId}
+                  onChange={(e) => setMcModId(toModId(e.target.value))}
+                  placeholder="velox_mod"
                 />
               </label>
             )}
@@ -323,7 +440,7 @@ export function NewJavaProjectModal({
                     {isRu ? "Слушатель (Join Event)" : "Join Event Listener"}
                   </span>
                 </label>
-                {mcCore !== "velocity" && mcCore !== "bungeecord" && (
+                {mcCategory === "plugin" && (
                   <label className="idea-check-row">
                     <input
                       type="checkbox"
@@ -378,13 +495,15 @@ export function NewJavaProjectModal({
                 template,
                 minecraft: isMc
                   ? {
+                      category: mcCategory,
                       core: mcCore,
                       mcVersion,
-                      buildTool: mcBuildTool,
+                      buildTool: mcCategory === "mod" ? "gradle" : mcBuildTool,
                       mainClass: mcMainClass.trim() || toPascalCase(projectName),
+                      modId: mcCategory === "mod" ? toModId(mcModId || projectName) : undefined,
                       author: mcAuthor.trim() || "Developer",
                       description:
-                        mcDescription.trim() || "Minecraft plugin built with Velox IDE",
+                        mcDescription.trim() || "Minecraft project built with Velox IDE",
                       includeCommand: mcIncludeCommand,
                       includeListener: mcIncludeListener,
                       includeConfig: mcIncludeConfig,
