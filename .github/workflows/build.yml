@@ -736,10 +736,10 @@ jobs:
 
           release_url = f"https://github.com/{repo}/releases/tag/{ref_name}"
           header = (
-              f"🚀 <b>Velox IDE v{html.escape(target_version)}</b> (<code>{html.escape(ref_name)}</code>)\n"
+              f"🚀 <b>Velox IDE v{html.escape(target_version)}</b> (<code>{html.escape(ref_name)}</code>)\n\n"
               f"📦 Платформа: {platform_line}\n"
               f"🔗 <a href=\"{html.escape(release_url)}\">GitHub Release &amp; Скачать</a>\n\n"
-              f"📋 <b>Полный Changelog:</b>\n"
+              f"📋 <b>Полный Changelog:</b>\n\n"
           )
 
           full_text = header + md_to_tg_html(raw_body)
