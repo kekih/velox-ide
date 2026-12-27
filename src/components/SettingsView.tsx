@@ -24,7 +24,7 @@ import {
   Type,
   Wand2,
 } from "lucide-react";
-import { discordRpcApi, linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
+import { antigravityApi, discordRpcApi, linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
 import { isTauriRuntime } from "../api/bridge";
 import { GithubSettingsTab } from "./GithubSettingsTab";
 import { LinuxSettingsTab } from "./LinuxSettingsTab";
@@ -36,6 +36,8 @@ import {
 } from "../themes";
 import type {
   AiProviderKind,
+  AiReasoningEffort,
+  AntigravityStatus,
   DiscordRpcSettings,
   DiscordRpcStatus,
   FolderArrowStyle,
@@ -131,6 +133,12 @@ const AI_PRESETS: Array<{
   model: string;
 }> = [
   {
+    label: "Antigravity (Аккаунт)",
+    provider: "antigravity",
+    baseUrl: "agy://local",
+    model: "gemini-4-neon",
+  },
+  {
     label: "OpenAI",
     provider: "openai",
     baseUrl: "https://api.openai.com/v1",
@@ -202,6 +210,8 @@ export function SettingsView({
   const [webSupported, setWebSupported] = useState(false);
   const [linuxSupported, setLinuxSupported] = useState(false);
   const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus | null>(null);
+  const [agyStatus, setAgyStatus] = useState<AntigravityStatus | null>(null);
+  const [agyBusy, setAgyBusy] = useState(false);
 
   useEffect(() => {
     setJsonDraft(JSON.stringify(settings, null, 2));
@@ -214,6 +224,7 @@ export function SettingsView({
       void webServerApi.isSupported().then(setWebSupported).catch(() => {});
       void linuxApi.isSupported().then(setLinuxSupported).catch(() => {});
       void discordRpcApi.status().then(setDiscordStatus).catch(() => {});
+      void antigravityApi.getStatus(true).then(setAgyStatus).catch(() => {});
     }
   }, []);
 
@@ -1629,11 +1640,167 @@ export function SettingsView({
                   ))}
                 </div>
 
+                <div
+                  className="lsp-active-box"
+                  style={{
+                    marginBottom: 16,
+                    borderColor: agyStatus?.signedIn
+                      ? "rgba(34, 197, 94, 0.45)"
+                      : "rgba(168, 85, 247, 0.4)",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span
+                          className="exp-dot"
+                          style={{
+                            backgroundColor: agyStatus?.signedIn ? "#22c55e" : "#f59e0b",
+                          }}
+                        />
+                        <strong>
+                          Google Antigravity Аккаунт{" "}
+                          {agyStatus?.cliVersion ? `(agy ${agyStatus.cliVersion})` : ""}
+                        </strong>
+                      </div>
+                      <div className="setting-desc" style={{ marginTop: 4 }}>
+                        {agyStatus?.signedIn
+                          ? `Авторизован как ${agyStatus.email || "Google OAuth"} (${agyStatus.authMethod || "OAuth"})`
+                          : agyStatus?.cliAvailable
+                          ? "Не выполнен вход — нажмите «Войти в Antigravity»"
+                          : "agy CLI не обнаружен в PATH. Установите Antigravity CLI."}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {!agyStatus?.signedIn ? (
+                        <button
+                          type="button"
+                          className="primary-btn"
+                          disabled={agyBusy}
+                          onClick={() => {
+                            setAgyBusy(true);
+                            void antigravityApi
+                              .login()
+                              .then((st) => {
+                                setAgyStatus(st);
+                                if (st.signedIn) {
+                                  onUpdateSettings({
+                                    ...settings,
+                                    aiProvider: "antigravity",
+                                    aiModel:
+                                      settings.aiModel || "gemini-4-neon",
+                                  });
+                                  onNotify(`Выполнен вход в Antigravity: ${st.email}`);
+                                }
+                              })
+                              .catch((e) => onNotify(String(e)))
+                              .finally(() => setAgyBusy(false));
+                          }}
+                        >
+                          <Sparkles size={13} />
+                          <span>{agyBusy ? "Ожидание браузера..." : "Войти в Antigravity"}</span>
+                        </button>
+                      ) : (
+                        <>
+                          {settings.aiProvider !== "antigravity" && (
+                            <button
+                              type="button"
+                              className="primary-btn"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  ...settings,
+                                  aiProvider: "antigravity",
+                                  aiModel: "gemini-4-neon",
+                                })
+                              }
+                            >
+                              Использовать в IDE
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="secondary-btn"
+                            disabled={agyBusy}
+                            onClick={() => {
+                              setAgyBusy(true);
+                              void antigravityApi
+                                .logout()
+                                .then(setAgyStatus)
+                                .catch((e) => onNotify(String(e)))
+                                .finally(() => setAgyBusy(false));
+                            }}
+                          >
+                            Выйти
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        disabled={agyBusy}
+                        onClick={() => {
+                          setAgyBusy(true);
+                          void antigravityApi
+                            .getStatus(true)
+                            .then(setAgyStatus)
+                            .finally(() => setAgyBusy(false));
+                        }}
+                      >
+                        <RefreshCw size={13} />
+                        <span>Лимиты</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {(agyStatus?.quotas ?? []).length > 0 && (
+                    <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+                      {agyStatus!.quotas.map((q, idx) => (
+                        <div key={`${q.limitName}-${idx}`}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                            <span>{q.limitName}</span>
+                            <strong>
+                              {q.remainingPercent ?? "?"}%{" "}
+                              {q.resetsAt ? `(сброс ${q.resetsAt})` : ""}
+                            </strong>
+                          </div>
+                          {q.remainingPercent != null && (
+                            <div className="ai-limit-track" style={{ marginTop: 3 }}>
+                              <div
+                                className="ai-limit-fill"
+                                style={{
+                                  width: `${q.remainingPercent}%`,
+                                  background:
+                                    q.remainingPercent > 25 ? "#22c55e" : "#ef4444",
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {agyStatus?.error && (
+                    <div style={{ marginTop: 8, color: "#fbbf24", fontSize: 12 }}>
+                      {agyStatus.error}
+                    </div>
+                  )}
+                </div>
+
                 <div className="setting-row">
                   <div>
                     <div className="setting-label">Provider API Format</div>
                     <div className="setting-desc">
-                      OpenAI-compatible covers OpenAI, OpenRouter, DeepSeek, Groq, and LM Studio.
+                      Antigravity использует ваш аккаунт (agy CLI), OpenAI-compatible — OpenAI / DeepSeek / OpenRouter / Gemini BYOK.
                     </div>
                   </div>
                   <select
@@ -1643,9 +1810,33 @@ export function SettingsView({
                       patch("aiProvider", e.target.value as AiProviderKind)
                     }
                   >
+                    <option value="antigravity">Google Antigravity (Аккаунт)</option>
                     <option value="openai">OpenAI Compatible</option>
                     <option value="anthropic">Anthropic (Messages API)</option>
                     <option value="ollama">Ollama (Local, no key)</option>
+                  </select>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Режим рассуждения (Reasoning Effort)</div>
+                    <div className="setting-desc">
+                      Управляет глубиной размышлений для Antigravity (--effort) и reasoning-моделей.
+                    </div>
+                  </div>
+                  <select
+                    className="select-input"
+                    value={settings.aiReasoningEffort || "medium"}
+                    onChange={(e) =>
+                      patch("aiReasoningEffort", e.target.value as AiReasoningEffort)
+                    }
+                  >
+                    <option value="none">Выкл (None)</option>
+                    <option value="low">Низкий (Low)</option>
+                    <option value="medium">Средний (Medium)</option>
+                    <option value="high">Высокий (High)</option>
+                    <option value="xhigh">Ультра (XHigh)</option>
+                    <option value="max">Максимум (Max)</option>
                   </select>
                 </div>
 

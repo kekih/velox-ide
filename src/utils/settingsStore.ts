@@ -98,6 +98,7 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
   aiBaseUrl: "https://api.openai.com/v1",
   aiApiKey: "",
   aiModel: "gpt-4o-mini",
+  aiReasoningEffort: "medium",
   aiFimEnabled: false,
   aiFimModel: "",
   aiFimDelayMs: 450,

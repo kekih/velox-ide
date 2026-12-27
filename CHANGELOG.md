@@ -4,6 +4,25 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux)
+- **Кнопка «Модели» с быстрым поиском вместо «Ошибки» ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs)):**
+  - В панели ИИ-агента убрана кнопка `+ Ошибки` и добавлена кнопка **«Модели»** со списком моделей провайдеров (Gemini Neon/Carbon/Hydrogen/Helium/Orchestrator, OpenAI, Claude, DeepSeek, Ollama) и строкой мгновенного поиска.
+- **Авторизация в аккаунт Google Antigravity в Настройках и работа через Antigravity в IDE ([antigravity.rs](src-tauri/src/antigravity.rs), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Через официальный документированный интерфейс `agy` CLI (`agy login`, `agy login --status`, `agy logout`, `agy models`, `agy -p --output-format stream-json`) добавлен вход в аккаунт Antigravity прямо из **Настройки → ИИ-агент** с поддержкой прокси IDE.
+- **Контекст, лимиты аккаунта и выбор режима рассуждения ([AiPanel.tsx](src/components/AiPanel.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Добавлена панель **Контекст и лимиты**: отображает заполнение контекстного окна активного чата (токены In/Out/Think) и квоты аккаунта Antigravity (5-часовой и недельный остаток + время сброса).
+  - Добавлен переключатель **режима рассуждения** (`Выкл`, `Low`, `Medium`, `High`, `XHigh`, `Max`) прямо в чате и настройках.
+
+### 🇬🇧 English (Desktop PC Only)
+- **Searchable «Models» Picker Replacing «Problems» Button ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs)):**
+  - Replaced the `+ Problems` composer button with **Models**, featuring instant search across Antigravity, OpenAI, Anthropic, DeepSeek, and Ollama models plus live provider refresh.
+- **Google Antigravity Account Sign-In & Agent Integration ([antigravity.rs](src-tauri/src/antigravity.rs), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Integrated documented `agy` CLI auth (`login`, `logout`, `--status`), model discovery, and headless `stream-json` execution in Settings and AI Agent (with IDE proxy support).
+- **Context Meter, Quotas & Reasoning Effort Selector ([AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Added live chat context token meter and Antigravity 5-hour/weekly quota bars plus selectable reasoning effort (`None`, `Low`, `Medium`, `High`, `XHigh`, `Max`).
+
 ## [0.7.6] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux)

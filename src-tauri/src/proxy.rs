@@ -77,6 +77,12 @@ impl ProxyState {
         }
     }
 
+    pub fn from_config(cfg: ProxyConfig) -> Self {
+        Self {
+            config: RwLock::new(cfg),
+        }
+    }
+
     pub fn get_config(&self) -> ProxyConfig {
         self.config
             .read()
@@ -96,7 +102,7 @@ impl ProxyState {
     }
 }
 
-fn normalize_proxy_url(cfg: &ProxyConfig) -> Result<String, String> {
+pub fn normalize_proxy_url(cfg: &ProxyConfig) -> Result<String, String> {
     let mut host = cfg.host.trim().to_string();
     for prefix in ["socks5h://", "socks5://", "https://", "http://"] {
         if host.to_lowercase().starts_with(prefix) {

@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { listenEvent as listen } from "../api/bridge";
 import {
+  BarChart3,
   BookMarked,
   Bot,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
+  Cpu,
   FileCode2,
   History,
   MessageSquare,
   Paperclip,
   Plus,
+  RefreshCw,
+  Search,
   Send,
   Settings,
   ShieldCheck,
@@ -23,8 +27,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { aiApi, fsApi, gitApi, githubApi, javaApi, kbApi, linuxApi, mcpApi } from "../api/tauri";
+import { aiApi, antigravityApi, fsApi, gitApi, githubApi, javaApi, kbApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
+  AiModelEntry,
+  AiReasoningEffort,
+  AiUsageInfo,
+  AntigravityStatus,
   EditorTab,
   GithubAuthStatus,
   IdeMode,
@@ -45,6 +53,7 @@ interface AiPanelProps {
   connectedMcpServers: McpServerSnapshot[];
   pendingAttachments: Array<{ label: string; content: string }>;
   onConsumeAttachments: () => void;
+  onUpdateSettings?: (next: VeloxSettings) => void;
   onOpenSettings: () => void;
   onFileModified: (path: string) => void;
   onOpenFolderPath?: (path: string) => void;
@@ -129,6 +138,52 @@ interface AiChatSession {
   mode: AiChatMode;
   updatedAt: number;
   messages: ChatMessage[];
+  agyConversationId?: string;
+}
+
+const FALLBACK_MODELS_CATALOG: AiModelEntry[] = [
+  { id: "gemini-4-neon", label: "Gemini 4 Neon", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-4-hydrogen-high", label: "Gemini Hydrogen (High)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-4-hydrogen-medium", label: "Gemini Hydrogen (Medium)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-4-hydrogen-low", label: "Gemini Hydrogen (Low)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-helium-high", label: "Gemini Helium (High)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gemini-helium-xhigh", label: "Gemini Helium (XHigh)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "orchestrator", label: "Orchestrator (Planner + Executor)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
+  { id: "gpt-4o-mini", label: "GPT-4o mini", provider: "openai", contextWindow: 128_000, supportsThinking: false },
+  { id: "gpt-4o", label: "GPT-4o", provider: "openai", contextWindow: 128_000, supportsThinking: false },
+  { id: "o3-mini", label: "OpenAI o3-mini", provider: "openai", contextWindow: 200_000, supportsThinking: true },
+  { id: "o4-mini", label: "OpenAI o4-mini", provider: "openai", contextWindow: 200_000, supportsThinking: true },
+  { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4", provider: "anthropic", contextWindow: 200_000, supportsThinking: true },
+  { id: "claude-opus-4-20250514", label: "Claude Opus 4", provider: "anthropic", contextWindow: 200_000, supportsThinking: true },
+  { id: "deepseek-chat", label: "DeepSeek V3 Chat", provider: "openai", contextWindow: 64_000, supportsThinking: false },
+  { id: "deepseek-reasoner", label: "DeepSeek R1 Reasoner", provider: "openai", contextWindow: 64_000, supportsThinking: true },
+  { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", provider: "ollama", contextWindow: 32_768, supportsThinking: false },
+];
+
+const REASONING_OPTIONS: Array<{ id: AiReasoningEffort; labelRu: string; labelEn: string }> = [
+  { id: "none", labelRu: "Выкл", labelEn: "None" },
+  { id: "low", labelRu: "Низкий (Low)", labelEn: "Low" },
+  { id: "medium", labelRu: "Средний (Med)", labelEn: "Medium" },
+  { id: "high", labelRu: "Высокий (High)", labelEn: "High" },
+  { id: "xhigh", labelRu: "Ультра (XHigh)", labelEn: "XHigh" },
+  { id: "max", labelRu: "Макс (Max)", labelEn: "Max" },
+];
+
+function guessContextWindow(modelId: string, catalog: AiModelEntry[]): number {
+  const hit = catalog.find((m) => m.id === modelId);
+  if (hit) return hit.contextWindow;
+  const lower = modelId.toLowerCase();
+  if (lower.includes("gemini")) return 1_000_000;
+  if (lower.includes("claude") || lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4")) return 200_000;
+  if (lower.includes("deepseek")) return 64_000;
+  return 128_000;
+}
+
+function formatTokenCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
 }
 
 const AI_SESSIONS_STORAGE_KEY = "velox.aiChatSessions.v1";
@@ -630,12 +685,13 @@ function resolveWorkspacePath(workspacePath: string | null, rawPath: string): st
 export function AiPanel({
   workspacePath,
   activeTab,
-  problems,
+  problems: _problems,
   settings,
   jarDecompileSupported = false,
   connectedMcpServers,
   pendingAttachments,
   onConsumeAttachments,
+  onUpdateSettings,
   onOpenSettings,
   onFileModified,
   onOpenFolderPath,
@@ -698,6 +754,15 @@ export function AiPanel({
   const [running, setRunning] = useState(false);
   const [kbOpen, setKbOpen] = useState(false);
   const [kbEntries, setKbEntries] = useState<KnowledgeEntry[]>([]);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
+  const [availableModels, setAvailableModels] = useState<AiModelEntry[]>(FALLBACK_MODELS_CATALOG);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [agyStatus, setAgyStatus] = useState<AntigravityStatus | null>(null);
+  const [agyLoading, setAgyLoading] = useState(false);
+  const [lastUsage, setLastUsage] = useState<AiUsageInfo | null>(null);
+  const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [canContinue, setCanContinue] = useState(false);
   const [autonomyStats, setAutonomyStats] = useState<{
     turn: number;
@@ -814,20 +879,53 @@ export function AiPanel({
     ]);
   };
 
-  const attachProblems = () => {
-    if (problems.length === 0) {
-      onNotify("No active LSP problems to attach.");
-      return;
+  const refreshModelsList = async () => {
+    setModelsLoading(true);
+    try {
+      const fetched = await aiApi.listModels({
+        provider: settings.aiProvider,
+        baseUrl: settings.aiBaseUrl,
+        apiKey: settings.aiApiKey,
+      });
+      if (fetched.length > 0) {
+        const merged = [...fetched];
+        for (const fb of FALLBACK_MODELS_CATALOG) {
+          if (!merged.some((m) => m.id === fb.id)) merged.push(fb);
+        }
+        setAvailableModels(merged);
+      }
+    } catch {
+      // keep curated catalog on offline error
+    } finally {
+      setModelsLoading(false);
     }
-    const summary = problems
-      .slice(0, 30)
-      .map((p) => `[${p.severity}] ${p.path}:${p.line}:${p.col} — ${p.message}`)
-      .join("\n");
-    setAttachments((prev) => [
-      ...prev,
-      { label: `Problems (${problems.length})`, content: summary },
-    ]);
   };
+
+  const refreshAgyLimits = async () => {
+    setAgyLoading(true);
+    try {
+      const st = await antigravityApi.getStatus(true);
+      setAgyStatus(st);
+    } catch {
+      // ignore if unsupported
+    } finally {
+      setAgyLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (modelsOpen) {
+      void refreshModelsList();
+      window.setTimeout(() => modelSearchInputRef.current?.focus(), 20);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelsOpen]);
+
+  useEffect(() => {
+    if (limitsOpen || settings.aiProvider === "antigravity") {
+      void refreshAgyLimits();
+    }
+  }, [limitsOpen, settings.aiProvider]);
 
   const askCommandApproval = (command: string): Promise<boolean> => {
     return new Promise((resolve) => {
@@ -1235,6 +1333,20 @@ export function AiPanel({
         kind: string;
         text?: string;
         finishReason?: string;
+        usage?: {
+          input_tokens?: number;
+          inputTokens?: number;
+          prompt_tokens?: number;
+          output_tokens?: number;
+          outputTokens?: number;
+          completion_tokens?: number;
+          thinking_tokens?: number;
+          thinkingTokens?: number;
+          total_tokens?: number;
+          totalTokens?: number;
+          conversation_id?: string;
+          conversationId?: string;
+        };
         toolCalls?: Array<{
           id: string;
           type: string;
@@ -1243,7 +1355,7 @@ export function AiPanel({
         error?: string;
       }>("ai-stream", (event) => {
         if (event.payload.requestId !== requestId || settled) return;
-        const { kind, text, toolCalls, error, finishReason: fr } = event.payload;
+        const { kind, text, toolCalls, error, finishReason: fr, usage } = event.payload;
         if (kind === "reasoning" && text) {
           accReasoning += text;
           setMessagesForChat(targetChatId, (prev) =>
@@ -1262,6 +1374,27 @@ export function AiPanel({
           settled = true;
           finalToolCalls = toolCalls ?? [];
           finishReason = fr;
+          if (usage) {
+            const inTok = usage.input_tokens ?? usage.inputTokens ?? usage.prompt_tokens ?? 0;
+            const outTok = usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? 0;
+            const thinkTok = usage.thinking_tokens ?? usage.thinkingTokens ?? 0;
+            const totTok = usage.total_tokens ?? usage.totalTokens ?? (inTok + outTok + thinkTok);
+            const convId = usage.conversation_id ?? usage.conversationId;
+            setLastUsage({
+              inputTokens: inTok,
+              outputTokens: outTok,
+              thinkingTokens: thinkTok,
+              totalTokens: totTok,
+              conversationId: convId,
+            });
+            if (convId) {
+              setSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id === targetChatId ? { ...sess, agyConversationId: convId } : sess
+                )
+              );
+            }
+          }
           cleanup();
           resolve({ text: accText, toolCalls: finalToolCalls, finishReason });
         } else if (kind === "error") {
@@ -1271,6 +1404,7 @@ export function AiPanel({
         }
       }).then((fn) => {
         unlisten = fn;
+        const currentSess = sessions.find((s) => s.id === targetChatId);
         void aiApi
           .chatStream({
             requestId,
@@ -1280,6 +1414,10 @@ export function AiPanel({
             model: settings.aiModel,
             messages: apiMessages,
             tools,
+            reasoningEffort: settings.aiReasoningEffort || "medium",
+            workspacePath,
+            conversationId: currentSess?.agyConversationId ?? null,
+            agentMode: mode,
           })
           .catch((err) => {
             if (settled) return;
@@ -1574,8 +1712,12 @@ export function AiPanel({
     const promptText = input.trim();
     if (!promptText || running) return;
 
-    if (settings.aiProvider !== "ollama" && !settings.aiApiKey.trim()) {
-      onNotify("Set your AI API key in Settings (Ctrl+,) -> AI & MCP first.");
+    if (
+      settings.aiProvider !== "ollama" &&
+      settings.aiProvider !== "antigravity" &&
+      !settings.aiApiKey.trim()
+    ) {
+      onNotify("Set your AI API key or connect Antigravity in Settings (Ctrl+,).");
       onOpenSettings();
       return;
     }
@@ -1861,10 +2003,205 @@ RULES FOR AUTONOMY MODE:
             {s.aiAskMode}
           </button>
         </div>
-        <span className="ai-model-pill" title={settings.aiBaseUrl}>
-          {settings.aiModel || s.aiNoModel} · MCP: {totalMcpTools}
-        </span>
+        <button
+          type="button"
+          className="ai-model-pill clickable"
+          onClick={() => setModelsOpen((v) => !v)}
+          title={
+            settings.language === "ru"
+              ? "Выбрать ИИ-модель (клик)"
+              : "Switch AI model"
+          }
+        >
+          <span>
+            {settings.aiProvider === "antigravity" ? "AGY · " : ""}
+            {settings.aiModel || s.aiNoModel} · MCP: {totalMcpTools}
+          </span>
+        </button>
       </div>
+
+      {(() => {
+        const totalChars =
+          messages.reduce((sum, m) => sum + (m.content?.length || 0) + (m.reasoning?.length || 0), 0) +
+          attachments.reduce((sum, a) => sum + a.content.length, 0);
+        const estTokens = Math.max(
+          Math.round(totalChars / 3.8),
+          lastUsage?.totalTokens ?? 0
+        );
+        const ctxMax = guessContextWindow(settings.aiModel || "", availableModels);
+        const ctxPct = Math.min(100, Math.round((estTokens / Math.max(1, ctxMax)) * 100));
+        const primaryQuota = agyStatus?.quotas?.[0];
+
+        return (
+          <div className="ai-context-bar-row">
+            <button
+              type="button"
+              className="ai-context-pill"
+              onClick={() => setLimitsOpen((v) => !v)}
+              title={
+                settings.language === "ru"
+                  ? "Посмотреть контекст и лимиты"
+                  : "View Context & Quotas"
+              }
+            >
+              <BarChart3 size={11} />
+              <span>
+                {settings.language === "ru" ? "Контекст" : "Ctx"}:{" "}
+                {formatTokenCount(estTokens)} / {formatTokenCount(ctxMax)} ({ctxPct}%)
+                {primaryQuota?.remainingPercent != null
+                  ? ` · ${settings.language === "ru" ? "Лимит" : "Quota"} ${primaryQuota.remainingPercent}%`
+                  : ""}
+              </span>
+              <ChevronDown size={11} />
+            </button>
+
+            <div className="ai-effort-inline" title={settings.language === "ru" ? "Режим рассуждения" : "Reasoning Effort"}>
+              <Brain size={11} color="#a855f7" />
+              <select
+                className="ai-effort-select"
+                value={settings.aiReasoningEffort || "medium"}
+                onChange={(e) => {
+                  onUpdateSettings?.({
+                    ...settings,
+                    aiReasoningEffort: e.target.value as AiReasoningEffort,
+                  });
+                }}
+              >
+                {REASONING_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {settings.language === "ru" ? opt.labelRu : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        );
+      })()}
+
+      {limitsOpen && (
+        <div className="ai-limits-popover">
+          <div className="ai-popover-head">
+            <strong>
+              {settings.language === "ru"
+                ? "Контекст и лимиты ИИ"
+                : "AI Context & Quotas"}
+            </strong>
+            <div style={{ display: "flex", gap: 4 }}>
+              <button
+                type="button"
+                className="icon-mini-btn"
+                disabled={agyLoading}
+                onClick={() => void refreshAgyLimits()}
+                title={settings.language === "ru" ? "Обновить лимиты" : "Refresh Quotas"}
+              >
+                <RefreshCw size={12} />
+              </button>
+              <button
+                type="button"
+                className="icon-mini-btn"
+                onClick={() => setLimitsOpen(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const totalChars =
+              messages.reduce((sum, m) => sum + (m.content?.length || 0) + (m.reasoning?.length || 0), 0) +
+              attachments.reduce((sum, a) => sum + a.content.length, 0);
+            const estTokens = Math.max(
+              Math.round(totalChars / 3.8),
+              lastUsage?.totalTokens ?? 0
+            );
+            const ctxMax = guessContextWindow(settings.aiModel || "", availableModels);
+            const ctxPct = Math.min(100, (estTokens / Math.max(1, ctxMax)) * 100);
+            return (
+              <div className="ai-limit-card">
+                <div className="ai-limit-row-top">
+                  <span>{settings.language === "ru" ? "Контекст чата" : "Chat Context"}</span>
+                  <strong>
+                    {formatTokenCount(estTokens)} / {formatTokenCount(ctxMax)} ({ctxPct.toFixed(1)}%)
+                  </strong>
+                </div>
+                <div className="ai-limit-track">
+                  <div className="ai-limit-fill" style={{ width: `${ctxPct}%` }} />
+                </div>
+                {lastUsage && (
+                  <small style={{ color: "var(--text-muted)", fontSize: 10.5 }}>
+                    In: {lastUsage.inputTokens ?? 0} · Out: {lastUsage.outputTokens ?? 0} · Think:{" "}
+                    {lastUsage.thinkingTokens ?? 0}
+                  </small>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="ai-limit-card">
+            <div className="ai-limit-row-top">
+              <span>Antigravity</span>
+              <span style={{ fontSize: 11, color: agyStatus?.signedIn ? "#4ade80" : "#fbbf24" }}>
+                {agyStatus?.signedIn
+                  ? agyStatus.email || "Google OAuth"
+                  : settings.language === "ru"
+                  ? "Не выполнен вход"
+                  : "Not signed in"}
+              </span>
+            </div>
+            {(agyStatus?.quotas ?? []).length === 0 ? (
+              <small style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                {agyStatus?.error
+                  ? agyStatus.error
+                  : settings.language === "ru"
+                  ? "Войдите в Antigravity в Настройках для просмотра квот."
+                  : "Sign in to Antigravity in Settings to view limits."}
+              </small>
+            ) : (
+              agyStatus!.quotas.map((q, i) => (
+                <div key={`${q.limitName}-${i}`} style={{ marginTop: 6 }}>
+                  <div className="ai-limit-row-top" style={{ fontSize: 11 }}>
+                    <span>{q.limitName}</span>
+                    <strong>{q.remainingPercent ?? "?"}%</strong>
+                  </div>
+                  {q.remainingPercent != null && (
+                    <div className="ai-limit-track">
+                      <div
+                        className="ai-limit-fill"
+                        style={{
+                          width: `${q.remainingPercent}%`,
+                          background:
+                            q.remainingPercent > 25 ? "#22c55e" : "#ef4444",
+                        }}
+                      />
+                    </div>
+                  )}
+                  {q.resetsAt && (
+                    <small style={{ color: "var(--text-muted)", fontSize: 10 }}>
+                      {settings.language === "ru" ? "Сброс:" : "Resets:"} {q.resetsAt}
+                    </small>
+                  )}
+                </div>
+              ))
+            )}
+            <button
+              type="button"
+              className="secondary-btn mini"
+              style={{ marginTop: 6 }}
+              onClick={() => {
+                setLimitsOpen(false);
+                onOpenSettings();
+              }}
+            >
+              <Settings size={11} />
+              <span>
+                {settings.language === "ru"
+                  ? "Аккаунт Antigravity в Настройках"
+                  : "Manage Antigravity Account"}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {mode === "autonomy" && (
         <div className="ai-autonomy-banner">
@@ -1887,7 +2224,9 @@ RULES FOR AUTONOMY MODE:
             <Bot size={26} color="var(--accent)" />
             <strong>Velox {s.aiTitle}</strong>
             <p>{s.aiEmptyDesc}</p>
-            {settings.aiProvider !== "ollama" && !settings.aiApiKey.trim() && (
+            {settings.aiProvider !== "ollama" &&
+              settings.aiProvider !== "antigravity" &&
+              !settings.aiApiKey.trim() && (
               <button className="primary-btn" onClick={onOpenSettings}>
                 {s.aiConfigureBtn}
               </button>
@@ -2127,12 +2466,104 @@ RULES FOR AUTONOMY MODE:
           </button>
           <button
             type="button"
-            className="secondary-btn mini"
-            onClick={attachProblems}
+            className={`secondary-btn mini ${modelsOpen ? "active" : ""}`}
+            onClick={() => setModelsOpen((v) => !v)}
           >
-            <span>{s.aiAddProblems} ({problems.length})</span>
+            <Cpu size={12} color="var(--accent)" />
+            <span>{settings.language === "ru" ? "Модели" : "Models"}</span>
           </button>
         </div>
+
+        {modelsOpen && (
+          <div className="ai-models-popover">
+            <div className="ai-popover-head">
+              <strong>
+                {settings.language === "ru" ? "Выбор ИИ-модели" : "Select AI Model"}
+              </strong>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button
+                  type="button"
+                  className="icon-mini-btn"
+                  disabled={modelsLoading}
+                  onClick={() => void refreshModelsList()}
+                  title={settings.language === "ru" ? "Обновить список" : "Refresh list"}
+                >
+                  <RefreshCw size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-mini-btn"
+                  onClick={() => setModelsOpen(false)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+
+            <div className="ai-model-search-box">
+              <Search size={12} />
+              <input
+                ref={modelSearchInputRef}
+                type="text"
+                value={modelSearch}
+                onChange={(e) => setModelSearch(e.target.value)}
+                placeholder={
+                  settings.language === "ru"
+                    ? "Быстрый поиск модели (neon, claude, gpt, deepseek)..."
+                    : "Quick search model..."
+                }
+              />
+            </div>
+
+            <div className="ai-models-list">
+              {availableModels
+                .filter((m) => {
+                  const q = modelSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    m.id.toLowerCase().includes(q) ||
+                    m.label.toLowerCase().includes(q) ||
+                    m.provider.toLowerCase().includes(q)
+                  );
+                })
+                .map((m) => {
+                  const selected = settings.aiModel === m.id;
+                  return (
+                    <button
+                      key={`${m.provider}-${m.id}`}
+                      type="button"
+                      className={`ai-model-item ${selected ? "selected" : ""}`}
+                      onClick={() => {
+                        onUpdateSettings?.({
+                          ...settings,
+                          aiModel: m.id,
+                          ...(m.provider === "antigravity"
+                            ? { aiProvider: "antigravity" }
+                            : m.provider === "anthropic"
+                            ? {
+                                aiProvider: "anthropic",
+                                aiBaseUrl: "https://api.anthropic.com/v1",
+                              }
+                            : {}),
+                        });
+                        setModelsOpen(false);
+                        onNotify(`Модель выбрана: ${m.label}`);
+                      }}
+                    >
+                      <div className="ai-model-item-main">
+                        <strong>{m.label}</strong>
+                        <code>{m.id}</code>
+                      </div>
+                      <div className="ai-model-item-badges">
+                        <span className="exp-badge">{m.provider}</span>
+                        <span>{formatTokenCount(m.contextWindow)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
 
         <div className="ai-input-row">
           <textarea

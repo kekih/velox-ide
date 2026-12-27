@@ -394,7 +394,44 @@ export interface LspServerConfig {
   enabled: boolean;
 }
 
-export type AiProviderKind = "openai" | "anthropic" | "ollama";
+export type AiProviderKind = "openai" | "anthropic" | "ollama" | "antigravity";
+
+export type AiReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AiModelEntry {
+  id: string;
+  label: string;
+  provider: string;
+  contextWindow: number;
+  supportsThinking: boolean;
+}
+
+export interface AntigravityQuotaItem {
+  group: string;
+  limitName: string;
+  remainingPercent: number | null;
+  resetsAt: string | null;
+  raw: string;
+}
+
+export interface AntigravityStatus {
+  cliAvailable: boolean;
+  cliPath: string | null;
+  cliVersion: string | null;
+  signedIn: boolean;
+  email: string | null;
+  authMethod: string | null;
+  quotas: AntigravityQuotaItem[];
+  error: string | null;
+}
+
+export interface AiUsageInfo {
+  inputTokens?: number;
+  outputTokens?: number;
+  thinkingTokens?: number;
+  totalTokens?: number;
+  conversationId?: string;
+}
 
 export interface McpServerConfig {
   id: string;
@@ -487,6 +524,7 @@ export interface VeloxSettings {
   aiBaseUrl: string;
   aiApiKey: string;
   aiModel: string;
+  aiReasoningEffort: AiReasoningEffort;
   aiFimEnabled: boolean;
   aiFimModel: string;
   aiFimDelayMs: number;

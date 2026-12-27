@@ -1,7 +1,9 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { invokeCmd as invoke, isVeloxWebClient } from "./bridge";
 import type {
+  AiModelEntry,
   AndroidProjectInfo,
+  AntigravityStatus,
   BrowserFetchResult,
   CollabMemberAclOverride,
   CollabPresencePayload,
@@ -302,9 +304,18 @@ export const aiApi = {
     model: string;
     messages: unknown[];
     tools: unknown[];
+    reasoningEffort?: string;
+    workspacePath?: string | null;
+    conversationId?: string | null;
+    agentMode?: string;
   }) => invoke<void>("ai_chat_stream", { req }),
   cancel: (requestId: string) =>
     invoke<void>("ai_chat_cancel", { requestId }),
+  listModels: (args: {
+    provider: string;
+    baseUrl: string;
+    apiKey: string;
+  }) => invoke<AiModelEntry[]>("ai_list_models", args),
   completeFim: (req: {
     provider: string;
     baseUrl: string;
@@ -788,6 +799,16 @@ export const experimentalApi = {
     invoke<RuntimeTwinSnapshot>("exp_runtime_poll", {
       rootPath: rootPath ?? null,
     }),
+};
+
+export const antigravityApi = {
+  getStatus: (includeUsage?: boolean) =>
+    invoke<AntigravityStatus>("agy_get_status", {
+      includeUsage: includeUsage ?? true,
+    }),
+  login: () => invoke<AntigravityStatus>("agy_login"),
+  logout: () => invoke<AntigravityStatus>("agy_logout"),
+  listModels: () => invoke<AiModelEntry[]>("agy_list_models"),
 };
 
 export const discordRpcApi = {

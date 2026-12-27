@@ -1,5 +1,6 @@
 mod ai;
 mod android;
+mod antigravity;
 mod collab;
 mod discord_rpc;
 mod experimental;
@@ -107,7 +108,12 @@ pub fn run() {
             ai::ai_chat_stream,
             ai::ai_chat_cancel,
             ai::ai_complete_fim,
+            ai::ai_list_models,
             ai::ai_run_command,
+            antigravity::agy_get_status,
+            antigravity::agy_login,
+            antigravity::agy_logout,
+            antigravity::agy_list_models,
             mcp::mcp_connect,
             mcp::mcp_disconnect,
             mcp::mcp_list_servers,

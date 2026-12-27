@@ -29,16 +29,17 @@ impl AiState {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AiStreamEvent {
-    request_id: String,
-    kind: String,
-    text: Option<String>,
-    tool_calls: Option<Value>,
-    error: Option<String>,
-    finish_reason: Option<String>,
+pub struct AiStreamEvent {
+    pub request_id: String,
+    pub kind: String,
+    pub text: Option<String>,
+    pub tool_calls: Option<Value>,
+    pub error: Option<String>,
+    pub finish_reason: Option<String>,
+    pub usage: Option<Value>,
 }
 
-fn emit_stream_event(
+pub fn emit_stream_event(
     app: &AppHandle,
     request_id: &str,
     kind: &str,
@@ -46,6 +47,7 @@ fn emit_stream_event(
     tool_calls: Option<Value>,
     error: Option<String>,
     finish_reason: Option<String>,
+    usage: Option<Value>,
 ) {
     let _ = app.emit(
         "ai-stream",
@@ -56,6 +58,7 @@ fn emit_stream_event(
             tool_calls,
             error,
             finish_reason,
+            usage,
         },
     );
 }
@@ -70,6 +73,14 @@ pub struct AiChatRequest {
     pub model: String,
     pub messages: Vec<Value>,
     pub tools: Vec<Value>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub workspace_path: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub agent_mode: Option<String>,
 }
 
 #[derive(Default)]
@@ -116,7 +127,9 @@ pub async fn ai_chat_stream(
 
     let request_id = req.request_id.clone();
 
-    let result = if req.provider == "anthropic" {
+    let result = if req.provider == "antigravity" {
+        crate::antigravity::run_agy_stream(&app, &proxy_state, req, &cancel_flag).await
+    } else if req.provider == "anthropic" {
         run_anthropic_stream(&app, &client, req, &cancel_flag).await
     } else {
         run_openai_compat_stream(&app, &client, req, &cancel_flag).await
@@ -127,7 +140,16 @@ pub async fn ai_chat_stream(
     }
 
     if let Err(err) = result {
-        emit_stream_event(&app, &request_id, "error", None, None, Some(err.clone()), None);
+        emit_stream_event(
+            &app,
+            &request_id,
+            "error",
+            None,
+            None,
+            Some(err.clone()),
+            None,
+            None,
+        );
         return Err(err);
     }
 
@@ -148,6 +170,25 @@ async fn run_openai_compat_stream(
         "messages": req.messages,
         "stream": true,
     });
+    if let Some(ref eff) = req.reasoning_effort {
+        let lower = eff.trim().to_lowercase();
+        let mapped = match lower.as_str() {
+            "low" | "medium" | "high" => Some(lower.as_str()),
+            "xhigh" | "max" => Some("high"),
+            _ => None,
+        };
+        if let Some(m) = mapped {
+            let model_l = req.model.to_lowercase();
+            if model_l.starts_with("o1")
+                || model_l.starts_with("o3")
+                || model_l.starts_with("o4")
+                || model_l.contains("gpt-5")
+                || model_l.contains("reason")
+            {
+                body["reasoning_effort"] = json!(m);
+            }
+        }
+    }
     if !req.tools.is_empty() {
         body["tools"] = Value::Array(req.tools);
         body["tool_choice"] = json!("auto");
@@ -175,6 +216,7 @@ async fn run_openai_compat_stream(
     let mut saw_sse = false;
     let mut emitted_any = false;
     let mut finish_reason: Option<String> = None;
+    let mut final_usage: Option<Value> = None;
     let mut tool_calls_acc: HashMap<usize, PartialToolCall> = HashMap::new();
 
     let mut process_openai_line = |line: &str| -> Result<(), String> {
@@ -191,6 +233,11 @@ async fn run_openai_compat_stream(
         let Ok(parsed) = serde_json::from_str::<Value>(data) else {
             return Ok(());
         };
+        if let Some(u) = parsed.get("usage") {
+            if u.is_object() {
+                final_usage = Some(u.clone());
+            }
+        }
         if let Some(err_obj) = parsed.get("error") {
             let msg = err_obj
                 .get("message")
@@ -226,6 +273,7 @@ async fn run_openai_compat_stream(
                     None,
                     None,
                     None,
+                    None,
                 );
             }
         }
@@ -238,6 +286,7 @@ async fn run_openai_compat_stream(
                     &req.request_id,
                     "text",
                     Some(content.to_string()),
+                    None,
                     None,
                     None,
                     None,
@@ -312,13 +361,13 @@ async fn run_openai_compat_stream(
                     {
                         if !r.is_empty() {
                             emitted_any = true;
-                            emit_stream_event(app, &req.request_id, "reasoning", Some(r.to_string()), None, None, None);
+                            emit_stream_event(app, &req.request_id, "reasoning", Some(r.to_string()), None, None, None, None);
                         }
                     }
                     if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
                         if !c.is_empty() {
                             emitted_any = true;
-                            emit_stream_event(app, &req.request_id, "text", Some(c.to_string()), None, None, None);
+                            emit_stream_event(app, &req.request_id, "text", Some(c.to_string()), None, None, None, None);
                         }
                     }
                     if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
@@ -376,6 +425,7 @@ async fn run_openai_compat_stream(
         },
         None,
         finish_reason,
+        final_usage,
     );
 
     Ok(())
@@ -554,14 +604,14 @@ async fn run_anthropic_stream(
                     if let Some(txt) = delta.get("thinking").and_then(|t| t.as_str()) {
                         if !txt.is_empty() {
                             emitted_any = true;
-                            emit_stream_event(app, &req.request_id, "reasoning", Some(txt.to_string()), None, None, None);
+                            emit_stream_event(app, &req.request_id, "reasoning", Some(txt.to_string()), None, None, None, None);
                         }
                     }
                 } else if dtype == "text_delta" {
                     if let Some(txt) = delta.get("text").and_then(|t| t.as_str()) {
                         if !txt.is_empty() {
                             emitted_any = true;
-                            emit_stream_event(app, &req.request_id, "text", Some(txt.to_string()), None, None, None);
+                            emit_stream_event(app, &req.request_id, "text", Some(txt.to_string()), None, None, None, None);
                         }
                     }
                 } else if dtype == "input_json_delta" {
@@ -627,6 +677,7 @@ async fn run_anthropic_stream(
         },
         None,
         finish_reason,
+        None,
     );
 
     Ok(())
@@ -771,4 +822,91 @@ pub async fn ai_run_command(
     })
     .await
     .map_err(|e| format!("Command task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ai_list_models(
+    proxy_state: State<'_, ProxyState>,
+    provider: String,
+    base_url: String,
+    api_key: String,
+) -> Result<Vec<crate::antigravity::AiModelEntry>, String> {
+    use crate::antigravity::{agy_list_models, curated_antigravity_models, AiModelEntry};
+
+    if provider == "antigravity" {
+        return agy_list_models(proxy_state).await;
+    }
+
+    let mut defaults: Vec<AiModelEntry> = match provider.as_str() {
+        "anthropic" => vec![
+            AiModelEntry { id: "claude-sonnet-4-20250514".into(), label: "Claude Sonnet 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+            AiModelEntry { id: "claude-opus-4-20250514".into(), label: "Claude Opus 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+            AiModelEntry { id: "claude-3-7-sonnet-latest".into(), label: "Claude 3.7 Sonnet".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+            AiModelEntry { id: "claude-3-5-haiku-latest".into(), label: "Claude 3.5 Haiku".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: false },
+        ],
+        "ollama" => vec![
+            AiModelEntry { id: "qwen2.5-coder:7b".into(), label: "Qwen 2.5 Coder 7B".into(), provider: "ollama".into(), context_window: 32_768, supports_thinking: false },
+            AiModelEntry { id: "deepseek-r1:8b".into(), label: "DeepSeek R1 8B".into(), provider: "ollama".into(), context_window: 64_000, supports_thinking: true },
+            AiModelEntry { id: "llama3.1:8b".into(), label: "Llama 3.1 8B".into(), provider: "ollama".into(), context_window: 128_000, supports_thinking: false },
+        ],
+        _ => vec![
+            AiModelEntry { id: "gpt-4o-mini".into(), label: "GPT-4o mini".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
+            AiModelEntry { id: "gpt-4o".into(), label: "GPT-4o".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
+            AiModelEntry { id: "o3-mini".into(), label: "OpenAI o3-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
+            AiModelEntry { id: "o4-mini".into(), label: "OpenAI o4-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
+            AiModelEntry { id: "deepseek-chat".into(), label: "DeepSeek V3 Chat".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: false },
+            AiModelEntry { id: "deepseek-reasoner".into(), label: "DeepSeek R1 Reasoner".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: true },
+        ],
+    };
+
+    if provider == "openai" || provider == "ollama" {
+        let base = base_url.trim_end_matches('/');
+        if !base.is_empty() {
+            if let Ok(client) = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(10)) {
+                let url = format!("{base}/models");
+                let mut builder = client.get(&url);
+                if !api_key.trim().is_empty() {
+                    builder = builder.bearer_auth(api_key.trim());
+                }
+                if let Ok(resp) = builder.send().await {
+                    if resp.status().is_success() {
+                        if let Ok(val) = resp.json::<Value>().await {
+                            if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                                let mut fetched: Vec<AiModelEntry> = Vec::new();
+                                for item in arr.iter().take(120) {
+                                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                        let ctx = if id.contains("gemini") {
+                                            1_000_000
+                                        } else if id.contains("claude") || id.starts_with("o") {
+                                            200_000
+                                        } else {
+                                            128_000
+                                        };
+                                        fetched.push(AiModelEntry {
+                                            id: id.to_string(),
+                                            label: id.to_string(),
+                                            provider: provider.clone(),
+                                            context_window: ctx,
+                                            supports_thinking: id.contains("reason")
+                                                || id.contains("think")
+                                                || id.starts_with("o1")
+                                                || id.starts_with("o3")
+                                                || id.starts_with("o4")
+                                                || id.contains("gemini"),
+                                        });
+                                    }
+                                }
+                                if !fetched.is_empty() {
+                                    return Ok(fetched);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    defaults.extend(curated_antigravity_models());
+    Ok(defaults)
 }

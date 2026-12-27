@@ -3503,7 +3503,17 @@ export function App() {
             connectedMcpServers={connectedMcpServers}
             pendingAttachments={pendingAiAttachments}
             onConsumeAttachments={() => setPendingAiAttachments([])}
-            onOpenSettings={openSettingsTab}
+            onUpdateSettings={updateSettings}
+            onOpenSettings={() => {
+              openSettingsTab();
+              window.setTimeout(() => {
+                window.dispatchEvent(
+                  new CustomEvent("velox-open-settings-category", {
+                    detail: { category: "ai" },
+                  })
+                );
+              }, 40);
+            }}
             onFileModified={(p) => void handleAiModifiedFile(p)}
             onOpenFolderPath={(dir) => {
               setWorkspacePath(dir);
