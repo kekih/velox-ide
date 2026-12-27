@@ -7,6 +7,7 @@ import type {
   CollabPresencePayload,
   CollabSnapshot,
   DetectedWorkspaceMode,
+  DiscordRpcStatus,
   ExtensionRecord,
   FileEntry,
   GitDiffResult,
@@ -787,4 +788,18 @@ export const experimentalApi = {
     invoke<RuntimeTwinSnapshot>("exp_runtime_poll", {
       rootPath: rootPath ?? null,
     }),
+};
+
+export const discordRpcApi = {
+  update: (payload: {
+    enabled: boolean;
+    clientId: string;
+    details: string;
+    stateText: string;
+    largeImage: string;
+    largeText: string;
+    showElapsed: boolean;
+  }) => invoke<DiscordRpcStatus>("discord_rpc_update", { payload }),
+  status: () => invoke<DiscordRpcStatus>("discord_rpc_status"),
+  reconnect: () => invoke<void>("discord_rpc_reconnect"),
 };

@@ -5,6 +5,7 @@ import {
   FileJson,
   FlaskConical,
   FolderTree,
+  Gamepad2,
   GitBranch,
   Globe,
   HardDrive,
@@ -23,7 +24,7 @@ import {
   Type,
   Wand2,
 } from "lucide-react";
-import { linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
+import { discordRpcApi, linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
 import { isTauriRuntime } from "../api/bridge";
 import { GithubSettingsTab } from "./GithubSettingsTab";
 import { LinuxSettingsTab } from "./LinuxSettingsTab";
@@ -35,6 +36,8 @@ import {
 } from "../themes";
 import type {
   AiProviderKind,
+  DiscordRpcSettings,
+  DiscordRpcStatus,
   FolderArrowStyle,
   IconPackId,
   IdeMode,
@@ -87,6 +90,7 @@ type SettingsCategory =
   | "github"
   | "veloxweb"
   | "linux"
+  | "discord"
   | "lsp"
   | "experimental"
   | "updates"
@@ -197,6 +201,7 @@ export function SettingsView({
   const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
   const [webSupported, setWebSupported] = useState(false);
   const [linuxSupported, setLinuxSupported] = useState(false);
+  const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus | null>(null);
 
   useEffect(() => {
     setJsonDraft(JSON.stringify(settings, null, 2));
@@ -208,8 +213,41 @@ export function SettingsView({
     if (isTauriRuntime()) {
       void webServerApi.isSupported().then(setWebSupported).catch(() => {});
       void linuxApi.isSupported().then(setLinuxSupported).catch(() => {});
+      void discordRpcApi.status().then(setDiscordStatus).catch(() => {});
     }
   }, []);
+
+  useEffect(() => {
+    const onCat = (e: Event) => {
+      const cat = (e as CustomEvent<{ category?: SettingsCategory }>).detail?.category;
+      if (cat) setCategory(cat);
+    };
+    window.addEventListener("velox-open-settings-category", onCat);
+    return () => window.removeEventListener("velox-open-settings-category", onCat);
+  }, []);
+
+  useEffect(() => {
+    if (category !== "discord" || !isTauriRuntime()) return;
+    const poll = () => {
+      void discordRpcApi.status().then(setDiscordStatus).catch(() => {});
+    };
+    poll();
+    const t = window.setInterval(poll, 2500);
+    return () => window.clearInterval(t);
+  }, [category]);
+
+  const patchDiscord = <K extends keyof DiscordRpcSettings>(
+    key: K,
+    value: DiscordRpcSettings[K]
+  ) => {
+    onUpdateSettings({
+      ...settings,
+      discordRpc: {
+        ...settings.discordRpc,
+        [key]: value,
+      },
+    });
+  };
 
   const patch = <K extends keyof VeloxSettings>(
     key: K,
@@ -345,6 +383,11 @@ export function SettingsView({
       : []),
     ...(isDesktop
       ? [
+          {
+            id: "discord" as const,
+            label: "Discord RPC",
+            icon: <Gamepad2 size={15} color="#5865F2" />,
+          },
           {
             id: "experimental" as const,
             label:
@@ -2144,6 +2187,203 @@ export function SettingsView({
                       </div>
                     ))
                   )}
+                </div>
+              </section>
+            )}
+
+          {isDesktop &&
+            (q || category === "discord") &&
+            matchesFilter("discord", "rpc", "activity", "status", "дискорд", "активность") && (
+              <section className="settings-section">
+                <div className="settings-section-head">
+                  <h3>
+                    <Gamepad2 size={16} color="#5865F2" style={{ verticalAlign: "-3px", marginRight: 6 }} />
+                    Discord Rich Presence (Активность в Discord)
+                  </h3>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => {
+                      void discordRpcApi
+                        .reconnect()
+                        .then(() => discordRpcApi.status())
+                        .then((st) => {
+                          setDiscordStatus(st);
+                          onNotify(
+                            st.connected
+                              ? `Подключено к Discord (${st.username || "OK"})`
+                              : "Запрос переподключения отправлен"
+                          );
+                        })
+                        .catch((e) => onNotify(String(e)));
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    <span>Переподключить</span>
+                  </button>
+                </div>
+
+                <div
+                  className="lsp-active-box"
+                  style={{
+                    marginBottom: 14,
+                    borderColor: discordStatus?.connected
+                      ? "rgba(34, 197, 94, 0.45)"
+                      : discordStatus?.discordDetected
+                      ? "rgba(88, 101, 242, 0.5)"
+                      : undefined,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        className="exp-dot"
+                        style={{
+                          backgroundColor: discordStatus?.connected
+                            ? "#22c55e"
+                            : discordStatus?.discordDetected
+                            ? "#f59e0b"
+                            : "#ef4444",
+                        }}
+                      />
+                      <strong>
+                        {discordStatus?.connected
+                          ? `Подключено к Discord${discordStatus.username ? ` (${discordStatus.username})` : ""}`
+                          : discordStatus?.discordDetected
+                          ? discordStatus.needsClientId
+                            ? "Discord обнаружен — укажите Application Client ID ниже"
+                            : "Discord обнаружен — ожидание подключения..."
+                          : "Discord на ПК сейчас не обнаружен (запустите клиент Discord)"}
+                      </strong>
+                    </div>
+                  </div>
+                  {discordStatus?.lastError && (
+                    <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 6 }}>
+                      Ошибка IPC: {discordStatus.lastError}
+                    </div>
+                  )}
+                  {discordStatus?.connected && (
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>
+                      <div>Верхняя строка: <code>{discordStatus.activeDetails}</code></div>
+                      <div>Нижняя строка: <code>{discordStatus.activeState}</code></div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать активность Velox IDE в Discord</div>
+                    <div className="setting-desc">
+                      Автоматически подключается к локальному Discord при запуске IDE и обновляет текущий workspace и время сессии.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.enabled ?? true}
+                    onChange={(e) => patchDiscord("enabled", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Discord Application Client ID</div>
+                    <div className="setting-desc">
+                      Создайте приложение с названием <b>Velox IDE</b> на{" "}
+                      <a
+                        href="https://discord.com/developers/applications"
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        discord.com/developers/applications
+                      </a>
+                      , скопируйте <b>Application ID</b> (цифры) и вставьте сюда.
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    style={{ width: 240, fontFamily: "var(--font-mono)" }}
+                    placeholder="Например: 1234567890123456789"
+                    value={settings.discordRpc?.clientId ?? ""}
+                    onChange={(e) => patchDiscord("clientId", e.target.value.trim())}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать номер билда (Velox IDE v...)</div>
+                    <div className="setting-desc">Добавляет текущую версию IDE в строку активности.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.showBuildVersion ?? true}
+                    onChange={(e) => patchDiscord("showBuildVersion", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать открытую папку workspace</div>
+                    <div className="setting-desc">Отображает название текущего проекта в профиле Discord.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.showWorkspace ?? true}
+                    onChange={(e) => patchDiscord("showWorkspace", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать прошедшее время в IDE</div>
+                    <div className="setting-desc">Включает живой таймер сессии (сколько времени IDE открыта).</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.showElapsedTime ?? true}
+                    onChange={(e) => patchDiscord("showElapsedTime", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать режим IDE (IDEA / PyCharm / Android)</div>
+                    <div className="setting-desc">Добавляет активный профиль IDE рядом с версией билда.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.showIdeMode ?? true}
+                    onChange={(e) => patchDiscord("showIdeMode", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Показывать имя открытого файла</div>
+                    <div className="setting-desc">Дополняет строку состояния именем редактируемого файла.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.discordRpc?.showActiveFile ?? false}
+                    onChange={(e) => patchDiscord("showActiveFile", e.target.checked)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Ключ иконки Art Assets (опционально)</div>
+                    <div className="setting-desc">
+                      Если загрузите логотип в Rich Presence → Art Assets на портале Discord, укажите его имя (по умолчанию <code>velox_logo</code>).
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    style={{ width: 180 }}
+                    value={settings.discordRpc?.largeImageKey ?? "velox_logo"}
+                    onChange={(e) => patchDiscord("largeImageKey", e.target.value)}
+                  />
                 </div>
               </section>
             )}

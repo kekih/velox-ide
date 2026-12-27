@@ -8,6 +8,7 @@ import {
   Code2,
   Coffee,
   Download,
+  Gamepad2,
   GitBranch,
   Globe,
   Layers,
@@ -16,7 +17,7 @@ import {
   Terminal,
   Users,
 } from "lucide-react";
-import type { ExtensionStatusItem, IdeMode, UiLanguage } from "../types";
+import type { DiscordRpcStatus, ExtensionStatusItem, IdeMode, UiLanguage } from "../types";
 import { getStrings } from "../utils/i18n";
 
 interface StatusBarProps {
@@ -35,6 +36,7 @@ interface StatusBarProps {
   currentVersion: string;
   updateAvailableVersion: string | null;
   proxyEnabled?: boolean;
+  discordStatus?: DiscordRpcStatus | null;
   collabActive?: boolean;
   collabCount?: number;
   extensionStatusItems?: ExtensionStatusItem[];
@@ -45,6 +47,7 @@ interface StatusBarProps {
   onToggleTerminal: () => void;
   onOpenBrowser?: () => void;
   onOpenCollab?: () => void;
+  onOpenDiscordSettings?: () => void;
   onOpenProblems: () => void;
   onOpenGit: () => void;
   onOpenSettings: () => void;
@@ -67,6 +70,7 @@ export function StatusBar({
   currentVersion,
   updateAvailableVersion,
   proxyEnabled,
+  discordStatus,
   collabActive,
   collabCount,
   extensionStatusItems = [],
@@ -77,6 +81,7 @@ export function StatusBar({
   onToggleTerminal,
   onOpenBrowser,
   onOpenCollab,
+  onOpenDiscordSettings,
   onOpenProblems,
   onOpenGit,
   onOpenSettings,
@@ -271,6 +276,27 @@ export function StatusBar({
           >
             <Globe size={11} />
             <span>Proxy</span>
+          </button>
+        )}
+        {discordStatus?.supported && onOpenDiscordSettings && (discordStatus.connected || discordStatus.needsClientId) && (
+          <button
+            className="status-item clickable"
+            onClick={onOpenDiscordSettings}
+            title={
+              discordStatus.connected
+                ? `Discord RPC: ${discordStatus.activeDetails} · ${discordStatus.activeState}`
+                : "Discord запущен — нажмите, чтобы указать Application Client ID"
+            }
+            style={{
+              color: discordStatus.connected ? "#818cf8" : "#fbbf24",
+            }}
+          >
+            <Gamepad2 size={12} />
+            <span>
+              {discordStatus.connected
+                ? `Discord${discordStatus.username ? ` · ${discordStatus.username}` : ""}`
+                : "Discord (ID)"}
+            </span>
           </button>
         )}
         {onOpenCollab && (

@@ -496,6 +496,31 @@ export interface VeloxSettings {
   proxy: ProxySettings;
   autoCheckUpdates: boolean;
   experimental: ExperimentalSettings;
+  discordRpc: DiscordRpcSettings;
+}
+
+export interface DiscordRpcSettings {
+  enabled: boolean;
+  clientId: string;
+  largeImageKey: string;
+  showWorkspace: boolean;
+  showBuildVersion: boolean;
+  showElapsedTime: boolean;
+  showActiveFile: boolean;
+  showIdeMode: boolean;
+}
+
+export interface DiscordRpcStatus {
+  supported: boolean;
+  enabled: boolean;
+  discordDetected: boolean;
+  connected: boolean;
+  needsClientId: boolean;
+  username?: string | null;
+  activeDetails: string;
+  activeState: string;
+  startedAtSec: number;
+  lastError?: string | null;
 }
 
 export interface ExperimentalSettings {

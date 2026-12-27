@@ -1,6 +1,7 @@
 mod ai;
 mod android;
 mod collab;
+mod discord_rpc;
 mod experimental;
 mod extensions;
 mod fs_ops;
@@ -21,6 +22,7 @@ mod web_server;
 use ai::AiState;
 use android::AndroidRunState;
 use collab::CollabState;
+use discord_rpc::DiscordRpcState;
 use experimental::ExperimentalRuntimeState;
 use github::GithubState;
 use java::JavaRunState;
@@ -61,6 +63,7 @@ pub fn run() {
         .manage(WebServerState::new())
         .manage(LinuxState::new())
         .manage(ExperimentalRuntimeState::new())
+        .manage(DiscordRpcState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -194,6 +197,9 @@ pub fn run() {
             experimental::exp_runtime_clear,
             experimental::exp_runtime_emit_demo,
             experimental::exp_runtime_poll,
+            discord_rpc::discord_rpc_update,
+            discord_rpc::discord_rpc_status,
+            discord_rpc::discord_rpc_reconnect,
             webview_set_zoom,
         ])
         .run(tauri::generate_context!())

@@ -29,7 +29,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, experimentalApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
+import { androidApi, collabApi, discordRpcApi, experimentalApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
 import { AlternativesModal } from "./components/AlternativesModal";
@@ -101,6 +101,7 @@ import type {
   CollabChatMessage,
   CollabPresenceEvent,
   CollabSnapshot,
+  DiscordRpcStatus,
   DocumentSymbolItem,
   EditorTab,
   ExtensionRecord,
@@ -243,6 +244,7 @@ export function App() {
   const [apiPresetsTargetDir, setApiPresetsTargetDir] = useState<string | null>(null);
   const [alternativesOpen, setAlternativesOpen] = useState(false);
   const [runtimeMapOpen, setRuntimeMapOpen] = useState(false);
+  const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus | null>(null);
   const autoSwitchedForWsRef = useRef<string | null>(null);
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTargetInfo | null>(null);
   const [externalDragHover, setExternalDragHover] = useState(false);
@@ -1704,6 +1706,73 @@ export function App() {
       });
     }
   }, [activeTab?.id, activeTab?.path]);
+
+  // Desktop PC: Sync Discord Rich Presence with build version, workspace folder & session timer
+  useEffect(() => {
+    if (isMobileLayout || isAndroidNative) return;
+    const cfg = settings.discordRpc;
+    const verLabel = currentVersion ? `v${currentVersion}` : "v0.7.6";
+    const modeLabel =
+      settings.ideMode === "idea"
+        ? "IDEA Java"
+        : settings.ideMode === "pycharm"
+        ? "PyCharm"
+        : settings.ideMode === "android"
+        ? "Android Studio"
+        : "Standard";
+
+    const detailsParts = ["Velox IDE"];
+    if (cfg?.showBuildVersion !== false) detailsParts.push(verLabel);
+    if (cfg?.showIdeMode !== false) detailsParts.push(`(${modeLabel})`);
+    const details = detailsParts.join(" ");
+
+    const wsName = workspacePath
+      ? workspacePath.split("/").filter(Boolean).pop() || workspacePath
+      : null;
+    let stateText =
+      cfg?.showWorkspace !== false
+        ? wsName
+          ? `Workspace: ${wsName}`
+          : settings.language === "ru"
+          ? "Нет открытой папки"
+          : "No folder open"
+        : "Velox IDE";
+
+    if (cfg?.showActiveFile && activeTab?.kind === "file") {
+      stateText = `${stateText} · ${activeTab.title}`;
+    }
+
+    void discordRpcApi
+      .update({
+        enabled: cfg?.enabled ?? true,
+        clientId: cfg?.clientId ?? "",
+        details,
+        stateText,
+        largeImage: cfg?.largeImageKey ?? "velox_logo",
+        largeText: `Velox IDE ${verLabel}`,
+        showElapsed: cfg?.showElapsedTime ?? true,
+      })
+      .then(setDiscordStatus)
+      .catch(() => {});
+  }, [
+    isMobileLayout,
+    isAndroidNative,
+    settings.discordRpc,
+    settings.ideMode,
+    settings.language,
+    workspacePath,
+    currentVersion,
+    activeTab?.kind,
+    activeTab?.title,
+  ]);
+
+  useEffect(() => {
+    if (isMobileLayout || isAndroidNative || !isTauriRuntime()) return;
+    const t = window.setInterval(() => {
+      void discordRpcApi.status().then(setDiscordStatus).catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [isMobileLayout, isAndroidNative]);
 
   const getCollabRelPath = useCallback(
     (tab: EditorTab) => {
@@ -5012,6 +5081,7 @@ export function App() {
             updateInfo?.updateAvailable ? updateInfo.latestVersion : null
           }
           proxyEnabled={Boolean(settings.proxy?.enabled && settings.proxy?.host)}
+          discordStatus={discordStatus}
           collabActive={collabSnapshot.active}
           collabCount={collabSnapshot.participants.length}
           extensionStatusItems={extStatusItems}
@@ -5042,6 +5112,16 @@ export function App() {
             setSidebarView("collab");
             setSidebarOpen(true);
             setUnreadCollabChat(0);
+          }}
+          onOpenDiscordSettings={() => {
+            openSettingsTab();
+            window.setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent("velox-open-settings-category", {
+                  detail: { category: "discord" },
+                })
+              );
+            }, 40);
           }}
           onOpenProblems={() => {
             setBottomPanelMode("problems");

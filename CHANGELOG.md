@@ -4,6 +4,20 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.6] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux)
+- **🎮 Интеграция с Discord Rich Presence ([discord_rpc.rs](src-tauri/src/discord_rpc.rs), [SettingsView.tsx](src/components/SettingsView.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [App.tsx](src/App.tsx)):**
+  - Нативный Rust IPC-клиент для Discord (`\\.\pipe\discord-ipc-0..9` на Windows и Unix-сокеты на Linux) автоматически подключается при запущенном Discord и транслирует статус в профиль.
+  - Отображает **Velox IDE + номер билда (`v0.7.6`)**, активный режим (`Standard`, `IDEA Java`, `PyCharm`, `Android Studio`), название **открытой папки workspace** и живой **таймер времени в IDE**.
+  - Добавлена вкладка **Настройки → Discord RPC** и индикатор статуса в нижней панели для быстрого подключения и настройки отображаемых полей.
+
+### 🇬🇧 English (Desktop PC Only)
+- **🎮 Native Discord Rich Presence Integration ([discord_rpc.rs](src-tauri/src/discord_rpc.rs), [SettingsView.tsx](src/components/SettingsView.tsx), [StatusBar.tsx](src/components/StatusBar.tsx)):**
+  - Native Rust Discord IPC worker (`discord-ipc-0..9` named pipe on Windows & Unix domain socket on Linux) automatically connects when Discord is open.
+  - Displays **Velox IDE build version (`v0.7.6`)**, active IDE mode, **current workspace folder**, and **elapsed session timer**.
+  - Added **Settings → Discord RPC** tab and a StatusBar connection indicator.
+
 ## [0.7.5] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)

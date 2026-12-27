@@ -125,6 +125,16 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
     enableAlternatives: true,
     enableRuntimeTwin: true,
   },
+  discordRpc: {
+    enabled: true,
+    clientId: "",
+    largeImageKey: "velox_logo",
+    showWorkspace: true,
+    showBuildVersion: true,
+    showElapsedTime: true,
+    showActiveFile: false,
+    showIdeMode: true,
+  },
 };
 
 export function mergeSettings(
@@ -145,6 +155,10 @@ export function mergeSettings(
     experimental: {
       ...DEFAULT_SETTINGS.experimental,
       ...(partial.experimental ?? {}),
+    },
+    discordRpc: {
+      ...DEFAULT_SETTINGS.discordRpc,
+      ...(partial.discordRpc ?? {}),
     },
     mcpServers: Array.isArray(partial.mcpServers)
       ? partial.mcpServers
