@@ -246,8 +246,14 @@ export type ThemeId =
 
 export type IconPackId =
   | "velox-color"
-  | "monochrome"
+  | "material-icons"
+  | "vscode-seti"
+  | "catppuccin-icons"
   | "vibrant-badges"
+  | "neon-outline"
+  | "nerd-glyphs"
+  | "pixel-blocks"
+  | "monochrome"
   | "minimal-text";
 
 export type UiDensity = "compact" | "comfortable" | "spacious";
@@ -396,7 +402,13 @@ export interface LspServerConfig {
 
 export type AiProviderKind = "openai" | "anthropic" | "ollama" | "antigravity";
 
-export type AiReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+export type AiReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
+
+export interface WebSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+}
 
 export interface AiModelEntry {
   id: string;

@@ -2,6 +2,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { invokeCmd as invoke, isVeloxWebClient } from "./bridge";
 import type {
   AiModelEntry,
+  WebSearchResult,
   AndroidProjectInfo,
   AntigravityStatus,
   BrowserFetchResult,
@@ -316,6 +317,10 @@ export const aiApi = {
     baseUrl: string;
     apiKey: string;
   }) => invoke<AiModelEntry[]>("ai_list_models", args),
+  webSearch: (query: string, maxResults?: number) =>
+    invoke<WebSearchResult[]>("ai_web_search", { query, maxResults }),
+  fetchWebpage: (url: string, maxChars?: number) =>
+    invoke<string>("ai_fetch_webpage", { url, maxChars }),
   completeFim: (req: {
     provider: string;
     baseUrl: string;

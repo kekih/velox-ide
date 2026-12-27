@@ -141,33 +141,12 @@ interface AiChatSession {
   agyConversationId?: string;
 }
 
-const FALLBACK_MODELS_CATALOG: AiModelEntry[] = [
-  { id: "gemini-4-neon", label: "Gemini 4 Neon", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-4-hydrogen-high", label: "Gemini Hydrogen (High)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-4-hydrogen-medium", label: "Gemini Hydrogen (Medium)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-4-hydrogen-low", label: "Gemini Hydrogen (Low)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-helium-high", label: "Gemini Helium (High)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gemini-helium-xhigh", label: "Gemini Helium (XHigh)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "orchestrator", label: "Orchestrator (Planner + Executor)", provider: "antigravity", contextWindow: 1_000_000, supportsThinking: true },
-  { id: "gpt-4o-mini", label: "GPT-4o mini", provider: "openai", contextWindow: 128_000, supportsThinking: false },
-  { id: "gpt-4o", label: "GPT-4o", provider: "openai", contextWindow: 128_000, supportsThinking: false },
-  { id: "o3-mini", label: "OpenAI o3-mini", provider: "openai", contextWindow: 200_000, supportsThinking: true },
-  { id: "o4-mini", label: "OpenAI o4-mini", provider: "openai", contextWindow: 200_000, supportsThinking: true },
-  { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4", provider: "anthropic", contextWindow: 200_000, supportsThinking: true },
-  { id: "claude-opus-4-20250514", label: "Claude Opus 4", provider: "anthropic", contextWindow: 200_000, supportsThinking: true },
-  { id: "deepseek-chat", label: "DeepSeek V3 Chat", provider: "openai", contextWindow: 64_000, supportsThinking: false },
-  { id: "deepseek-reasoner", label: "DeepSeek R1 Reasoner", provider: "openai", contextWindow: 64_000, supportsThinking: true },
-  { id: "qwen2.5-coder:7b", label: "Qwen 2.5 Coder 7B", provider: "ollama", contextWindow: 32_768, supportsThinking: false },
-];
-
 const REASONING_OPTIONS: Array<{ id: AiReasoningEffort; labelRu: string; labelEn: string }> = [
   { id: "none", labelRu: "Выкл", labelEn: "None" },
   { id: "low", labelRu: "Низкий (Low)", labelEn: "Low" },
   { id: "medium", labelRu: "Средний (Med)", labelEn: "Medium" },
   { id: "high", labelRu: "Высокий (High)", labelEn: "High" },
   { id: "xhigh", labelRu: "Ультра (XHigh)", labelEn: "XHigh" },
-  { id: "max", labelRu: "Макс (Max)", labelEn: "Max" },
 ];
 
 function guessContextWindow(modelId: string, catalog: AiModelEntry[]): number {
@@ -673,6 +652,38 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description:
+        "Search the internet (web) for up-to-date documentation, API references, error solutions, libraries, or general information.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query." },
+          maxResults: { type: "number", description: "Number of results (1-15, default 6)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web_fetch",
+      description:
+        "Fetch and read readable plain text content from any public http:// or https:// web page URL.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Webpage URL starting with http:// or https://" },
+          maxChars: { type: "number", description: "Max characters to read (default 14000)." },
+        },
+        required: ["url"],
+      },
+    },
+  },
 ];
 
 function resolveWorkspacePath(workspacePath: string | null, rawPath: string): string {
@@ -756,7 +767,7 @@ export function AiPanel({
   const [kbEntries, setKbEntries] = useState<KnowledgeEntry[]>([]);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
-  const [availableModels, setAvailableModels] = useState<AiModelEntry[]>(FALLBACK_MODELS_CATALOG);
+  const [availableModels, setAvailableModels] = useState<AiModelEntry[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [agyStatus, setAgyStatus] = useState<AntigravityStatus | null>(null);
@@ -882,20 +893,66 @@ export function AiPanel({
   const refreshModelsList = async () => {
     setModelsLoading(true);
     try {
-      const fetched = await aiApi.listModels({
-        provider: settings.aiProvider,
-        baseUrl: settings.aiBaseUrl,
-        apiKey: settings.aiApiKey,
-      });
-      if (fetched.length > 0) {
-        const merged = [...fetched];
-        for (const fb of FALLBACK_MODELS_CATALOG) {
-          if (!merged.some((m) => m.id === fb.id)) merged.push(fb);
+      const hasApiKey = Boolean(settings.aiApiKey.trim());
+      const st = await antigravityApi.getStatus(false).catch(() => null);
+      if (st) setAgyStatus(st);
+      const agyConnected = Boolean(st?.signedIn);
+
+      let collected: AiModelEntry[] = [];
+
+      if (settings.aiProvider === "antigravity") {
+        if (agyConnected) {
+          collected = await aiApi
+            .listModels({
+              provider: "antigravity",
+              baseUrl: settings.aiBaseUrl,
+              apiKey: "",
+            })
+            .catch(() => []);
         }
-        setAvailableModels(merged);
+      } else if (settings.aiProvider === "ollama") {
+        collected = await aiApi
+          .listModels({
+            provider: "ollama",
+            baseUrl: settings.aiBaseUrl,
+            apiKey: "",
+          })
+          .catch(() => []);
+        if (agyConnected) {
+          const agyModels = await aiApi
+            .listModels({ provider: "antigravity", baseUrl: "", apiKey: "" })
+            .catch(() => []);
+          for (const am of agyModels) {
+            if (!collected.some((m) => m.id === am.id && m.provider === am.provider)) {
+              collected.push(am);
+            }
+          }
+        }
+      } else {
+        if (hasApiKey) {
+          collected = await aiApi
+            .listModels({
+              provider: settings.aiProvider,
+              baseUrl: settings.aiBaseUrl,
+              apiKey: settings.aiApiKey,
+            })
+            .catch(() => []);
+        }
+        if (agyConnected) {
+          const agyModels = await aiApi
+            .listModels({ provider: "antigravity", baseUrl: "", apiKey: "" })
+            .catch(() => []);
+          for (const am of agyModels) {
+            if (!collected.some((m) => m.id === am.id && m.provider === am.provider)) {
+              collected.push(am);
+            }
+          }
+        }
       }
+
+      setAvailableModels(collected);
     } catch {
-      // keep curated catalog on offline error
+      setAvailableModels([]);
     } finally {
       setModelsLoading(false);
     }
@@ -912,6 +969,14 @@ export function AiPanel({
       setAgyLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshModelsList();
+    }, 180);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.aiProvider, settings.aiBaseUrl, settings.aiApiKey]);
 
   useEffect(() => {
     if (modelsOpen) {
@@ -1274,6 +1339,23 @@ export function AiPanel({
         setKbEntries(refreshed);
         return `Saved Knowledge Base entry [${saved.scope}] "${saved.title}" (id: ${saved.id}).`;
       }
+      if (name === "web_search") {
+        const hits = await aiApi.webSearch(
+          String(args.query ?? ""),
+          typeof args.maxResults === "number" ? args.maxResults : 6
+        );
+        if (hits.length === 0) {
+          return "No web search results found. Check internet connection or Proxy settings in Velox IDE.";
+        }
+        return JSON.stringify(hits, null, 2).slice(0, 18000);
+      }
+      if (name === "web_fetch") {
+        const text = await aiApi.fetchWebpage(
+          String(args.url ?? ""),
+          typeof args.maxChars === "number" ? args.maxChars : 14000
+        );
+        return text.slice(0, 18000);
+      }
 
       // Route MCP tools: mcp__<serverId>__<toolName>
       if (name.startsWith("mcp__")) {
@@ -1414,7 +1496,10 @@ export function AiPanel({
             model: settings.aiModel,
             messages: apiMessages,
             tools,
-            reasoningEffort: settings.aiReasoningEffort || "medium",
+            reasoningEffort:
+              (settings.aiReasoningEffort as string) === "max"
+                ? "xhigh"
+                : settings.aiReasoningEffort || "medium",
             workspacePath,
             conversationId: currentSess?.agyConversationId ?? null,
             agentMode: mode,
@@ -1712,6 +1797,16 @@ export function AiPanel({
     const promptText = input.trim();
     if (!promptText || running) return;
 
+    if (settings.aiProvider === "antigravity" && !agyStatus?.signedIn) {
+      onNotify(
+        settings.language === "ru"
+          ? "Войдите в аккаунт Google Antigravity в Настройках."
+          : "Sign in to Google Antigravity in Settings."
+      );
+      onOpenSettings();
+      return;
+    }
+
     if (
       settings.aiProvider !== "ollama" &&
       settings.aiProvider !== "antigravity" &&
@@ -1784,7 +1879,7 @@ export function AiPanel({
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine} Use kb_search / kb_save to inspect or store notes in the Knowledge Base.
+          }. ${ghLine} Use kb_search / kb_save to inspect or store notes in the Knowledge Base. Use web_search and web_fetch whenever you need up-to-date online documentation, APIs, package versions, or internet information.
 RULES FOR AUTONOMY MODE:
 - You operate autonomously end-to-end: inspect codebase, implement all required changes, run builds/typechecks/linters/tests via \`run_command\` (or \`linux_exec\` inside Android Linux container when on Android), read ALL errors/logs, fix every failure, and re-run checks until everything passes cleanly with zero errors.
 - Never stop halfway or ask the user to run tests for you. Keep iterating until verified.
@@ -1796,7 +1891,7 @@ RULES FOR AUTONOMY MODE:
             workspacePath ?? "(none)"
           }. Active file: ${
             activeTab?.kind === "file" ? activeTab.path : "(none)"
-          }. ${ghLine} Use tools to inspect files, move or edit code, search the project, switch IDE modes, query/save Knowledge Base entries (kb_search, kb_save), manage GitHub repositories, use the Linux container on Android (when available), or invoke connected MCP tools. Keep responses concise and accurate.${kbContextBlock}`
+          }. ${ghLine} Use tools to inspect files, move or edit code, search the project, search the internet (web_search, web_fetch), switch IDE modes, query/save Knowledge Base entries (kb_search, kb_save), manage GitHub repositories, use the Linux container on Android (when available), or invoke connected MCP tools. Keep responses concise and accurate.${kbContextBlock}`
         : `You are Velox AI Assistant inside Velox IDE. Current IDE Mode: ${
             settings.ideMode
           }. Workspace root: ${
@@ -2014,8 +2109,19 @@ RULES FOR AUTONOMY MODE:
           }
         >
           <span>
-            {settings.aiProvider === "antigravity" ? "AGY · " : ""}
-            {settings.aiModel || s.aiNoModel} · MCP: {totalMcpTools}
+            {(() => {
+              const configured =
+                (settings.aiProvider === "antigravity" && Boolean(agyStatus?.signedIn)) ||
+                (settings.aiProvider === "ollama" &&
+                  availableModels.some((m) => m.provider === "ollama")) ||
+                (settings.aiProvider !== "antigravity" &&
+                  settings.aiProvider !== "ollama" &&
+                  Boolean(settings.aiApiKey.trim()));
+              if (!configured && availableModels.length === 0) {
+                return `${settings.language === "ru" ? "Не подключено" : "Not connected"} · MCP: ${totalMcpTools}`;
+              }
+              return `${settings.aiProvider === "antigravity" ? "AGY · " : ""}${settings.aiModel || s.aiNoModel} · MCP: ${totalMcpTools}`;
+            })()}
           </span>
         </button>
       </div>
@@ -2059,7 +2165,11 @@ RULES FOR AUTONOMY MODE:
               <Brain size={11} color="#a855f7" />
               <select
                 className="ai-effort-select"
-                value={settings.aiReasoningEffort || "medium"}
+                value={
+                  (settings.aiReasoningEffort as string) === "max"
+                    ? "xhigh"
+                    : settings.aiReasoningEffort || "medium"
+                }
                 onChange={(e) => {
                   onUpdateSettings?.({
                     ...settings,
@@ -2516,8 +2626,8 @@ RULES FOR AUTONOMY MODE:
             </div>
 
             <div className="ai-models-list">
-              {availableModels
-                .filter((m) => {
+              {(() => {
+                const filtered = availableModels.filter((m) => {
                   const q = modelSearch.trim().toLowerCase();
                   if (!q) return true;
                   return (
@@ -2525,8 +2635,45 @@ RULES FOR AUTONOMY MODE:
                     m.label.toLowerCase().includes(q) ||
                     m.provider.toLowerCase().includes(q)
                   );
-                })
-                .map((m) => {
+                });
+                if (availableModels.length === 0) {
+                  return (
+                    <div className="ai-models-empty">
+                      <span>
+                        {settings.language === "ru"
+                          ? "Нет доступных моделей. Вставьте API-ключ или подключите аккаунт Antigravity."
+                          : "No models available. Enter an API key or connect Antigravity in Settings."}
+                      </span>
+                      <button
+                        type="button"
+                        className="primary-btn mini"
+                        onClick={() => {
+                          setModelsOpen(false);
+                          onOpenSettings();
+                        }}
+                      >
+                        <Settings size={11} />
+                        <span>
+                          {settings.language === "ru"
+                            ? "Открыть настройки"
+                            : "Open Settings"}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                }
+                if (filtered.length === 0) {
+                  return (
+                    <div className="ai-models-empty">
+                      <span>
+                        {settings.language === "ru"
+                          ? "Модель не найдена по запросу."
+                          : "No matching models."}
+                      </span>
+                    </div>
+                  );
+                }
+                return filtered.map((m) => {
                   const selected = settings.aiModel === m.id;
                   return (
                     <button
@@ -2560,7 +2707,8 @@ RULES FOR AUTONOMY MODE:
                       </div>
                     </button>
                   );
-                })}
+                });
+              })()}
             </div>
           </div>
         )}

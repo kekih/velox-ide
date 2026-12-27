@@ -824,6 +824,337 @@ pub async fn ai_run_command(
     .map_err(|e| format!("Command task failed: {e}"))?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn url_decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&ndash;", "-")
+        .replace("&mdash;", "—")
+}
+
+fn strip_html_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = decode_html_entities(&out);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_tag_block(html: &str, tag_name: &str) -> String {
+    let lower = html.to_lowercase();
+    let open_pat = format!("<{tag_name}");
+    let close_pat = format!("</{tag_name}>");
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0;
+    while let Some(rel_start) = lower[pos..].find(&open_pat) {
+        let start = pos + rel_start;
+        out.push_str(&html[pos..start]);
+        if let Some(rel_end) = lower[start..].find(&close_pat) {
+            pos = start + rel_end + close_pat.len();
+        } else {
+            pos = html.len();
+            break;
+        }
+    }
+    if pos < html.len() {
+        out.push_str(&html[pos..]);
+    }
+    out
+}
+
+fn extract_attr(tag_html: &str, attr_name: &str) -> Option<String> {
+    let lower = tag_html.to_lowercase();
+    for quote in ['"', '\''] {
+        let needle = format!("{attr_name}={quote}");
+        if let Some(idx) = lower.find(&needle) {
+            let val_start = idx + needle.len();
+            if let Some(end_rel) = tag_html[val_start..].find(quote) {
+                return Some(tag_html[val_start..val_start + end_rel].to_string());
+            }
+        }
+    }
+    None
+}
+
+fn clean_ddg_url(raw_href: &str) -> String {
+    let mut decoded = decode_html_entities(raw_href.trim());
+    if decoded.starts_with("//") {
+        decoded = format!("https:{decoded}");
+    }
+    if let Some(idx) = decoded.find("uddg=") {
+        let after = &decoded[idx + 5..];
+        let encoded_target = after.split('&').next().unwrap_or(after);
+        let target = url_decode_percent(encoded_target);
+        if target.starts_with("http://") || target.starts_with("https://") {
+            return target;
+        }
+    }
+    decoded
+}
+
+fn parse_ddg_html_results(html: &str, limit: usize) -> Vec<WebSearchResult> {
+    let mut results = Vec::new();
+    let mut cursor = 0;
+    let marker = "class=\"result__a\"";
+
+    while results.len() < limit {
+        let Some(rel_pos) = html[cursor..].find(marker) else {
+            break;
+        };
+        let marker_abs = cursor + rel_pos;
+        let tag_start = html[..marker_abs].rfind('<').unwrap_or(marker_abs);
+        let Some(rel_tag_end) = html[marker_abs..].find('>') else {
+            break;
+        };
+        let tag_end = marker_abs + rel_tag_end;
+        let tag_slice = &html[tag_start..=tag_end];
+        let raw_href = extract_attr(tag_slice, "href").unwrap_or_default();
+        let clean_url = clean_ddg_url(&raw_href);
+
+        let body_start = tag_end + 1;
+        let close_a = html[body_start..]
+            .find("</a>")
+            .map(|p| body_start + p)
+            .unwrap_or(body_start);
+        let title = strip_html_tags(&html[body_start..close_a]);
+
+        let next_chunk_end = html[close_a..]
+            .find(marker)
+            .map(|p| close_a + p)
+            .unwrap_or_else(|| (close_a + 1800).min(html.len()));
+        let block = &html[close_a..next_chunk_end];
+        let mut snippet = String::new();
+        if let Some(snip_idx) = block.find("result__snippet") {
+            if let Some(gt) = block[snip_idx..].find('>') {
+                let s_start = snip_idx + gt + 1;
+                let s_end = block[s_start..]
+                    .find("</a>")
+                    .or_else(|| block[s_start..].find("</div>"))
+                    .or_else(|| block[s_start..].find("</span>"))
+                    .map(|p| s_start + p)
+                    .unwrap_or_else(|| (s_start + 500).min(block.len()));
+                snippet = strip_html_tags(&block[s_start..s_end]);
+            }
+        }
+
+        if !title.is_empty() && (clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
+            results.push(WebSearchResult {
+                title,
+                url: clean_url,
+                snippet,
+            });
+        }
+        cursor = close_a.saturating_add(4);
+        if cursor >= html.len() {
+            break;
+        }
+    }
+    results
+}
+
+#[tauri::command]
+pub async fn ai_web_search(
+    proxy_state: State<'_, ProxyState>,
+    query: String,
+    max_results: Option<usize>,
+) -> Result<Vec<WebSearchResult>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Err("Search query cannot be empty".to_string());
+    }
+    let limit = max_results.unwrap_or(6).clamp(1, 15);
+    let client = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(16))?;
+    let encoded_q = url_encode_component(q);
+
+    let ddg_url = format!("https://html.duckduckgo.com/html/?q={encoded_q}");
+    if let Ok(resp) = client
+        .get(&ddg_url)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(html) = resp.text().await {
+                let parsed = parse_ddg_html_results(&html, limit);
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+            }
+        }
+    }
+
+    // Fallback: DuckDuckGo Instant Answer + Wikipedia OpenSearch
+    let mut fallback: Vec<WebSearchResult> = Vec::new();
+    let api_url = format!("https://api.duckduckgo.com/?q={encoded_q}&format=json&no_html=1&skip_disambig=1");
+    if let Ok(resp) = client.get(&api_url).send().await {
+        if let Ok(val) = resp.json::<Value>().await {
+            let abs = val.get("AbstractText").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let abs_url = val.get("AbstractURL").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let heading = val.get("Heading").and_then(|v| v.as_str()).unwrap_or(q).trim();
+            if !abs.is_empty() && !abs_url.is_empty() {
+                fallback.push(WebSearchResult {
+                    title: heading.to_string(),
+                    url: abs_url.to_string(),
+                    snippet: abs.to_string(),
+                });
+            }
+            if let Some(rel) = val.get("RelatedTopics").and_then(|v| v.as_array()) {
+                for item in rel {
+                    if fallback.len() >= limit {
+                        break;
+                    }
+                    if let (Some(txt), Some(url)) = (
+                        item.get("Text").and_then(|v| v.as_str()),
+                        item.get("FirstURL").and_then(|v| v.as_str()),
+                    ) {
+                        fallback.push(WebSearchResult {
+                            title: txt.chars().take(80).collect(),
+                            url: url.to_string(),
+                            snippet: txt.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if fallback.is_empty() {
+        let wiki_url = format!("https://en.wikipedia.org/w/api.php?action=opensearch&search={encoded_q}&limit={limit}&format=json");
+        if let Ok(resp) = client
+            .get(&wiki_url)
+            .header("User-Agent", "VeloxIDE/0.8.1")
+            .send()
+            .await
+        {
+            if let Ok(arr) = resp.json::<Value>().await {
+                if let (Some(titles), Some(descs), Some(urls)) = (
+                    arr.get(1).and_then(|v| v.as_array()),
+                    arr.get(2).and_then(|v| v.as_array()),
+                    arr.get(3).and_then(|v| v.as_array()),
+                ) {
+                    for i in 0..titles.len().min(limit) {
+                        let t = titles.get(i).and_then(|v| v.as_str()).unwrap_or("");
+                        let d = descs.get(i).and_then(|v| v.as_str()).unwrap_or("");
+                        let u = urls.get(i).and_then(|v| v.as_str()).unwrap_or("");
+                        if !t.is_empty() && !u.is_empty() {
+                            fallback.push(WebSearchResult {
+                                title: t.to_string(),
+                                url: u.to_string(),
+                                snippet: d.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(fallback)
+}
+
+#[tauri::command]
+pub async fn ai_fetch_webpage(
+    proxy_state: State<'_, ProxyState>,
+    url: String,
+    max_chars: Option<usize>,
+) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("Only http:// and https:// URLs are supported".to_string());
+    }
+    let limit = max_chars.unwrap_or(14000).clamp(500, 40000);
+    let client = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(18))?;
+    let resp = client
+        .get(trimmed)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch URL: {e}"))?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status} fetching {trimmed}"));
+    }
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read response body: {e}"))?;
+
+    let mut clean = strip_tag_block(&raw, "script");
+    clean = strip_tag_block(&clean, "style");
+    clean = strip_tag_block(&clean, "noscript");
+    clean = strip_tag_block(&clean, "svg");
+    let text = strip_html_tags(&clean);
+    Ok(text.chars().take(limit).collect())
+}
+
 #[tauri::command]
 pub async fn ai_list_models(
     proxy_state: State<'_, ProxyState>,
@@ -831,73 +1162,150 @@ pub async fn ai_list_models(
     base_url: String,
     api_key: String,
 ) -> Result<Vec<crate::antigravity::AiModelEntry>, String> {
-    use crate::antigravity::{agy_list_models, curated_antigravity_models, AiModelEntry};
+    use crate::antigravity::{agy_list_models, AiModelEntry};
+
+    let mut out: Vec<AiModelEntry> = Vec::new();
+    let trimmed_key = api_key.trim();
 
     if provider == "antigravity" {
         return agy_list_models(proxy_state).await;
     }
 
-    let mut defaults: Vec<AiModelEntry> = match provider.as_str() {
-        "anthropic" => vec![
-            AiModelEntry { id: "claude-sonnet-4-20250514".into(), label: "Claude Sonnet 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
-            AiModelEntry { id: "claude-opus-4-20250514".into(), label: "Claude Opus 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
-            AiModelEntry { id: "claude-3-7-sonnet-latest".into(), label: "Claude 3.7 Sonnet".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
-            AiModelEntry { id: "claude-3-5-haiku-latest".into(), label: "Claude 3.5 Haiku".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: false },
-        ],
-        "ollama" => vec![
-            AiModelEntry { id: "qwen2.5-coder:7b".into(), label: "Qwen 2.5 Coder 7B".into(), provider: "ollama".into(), context_window: 32_768, supports_thinking: false },
-            AiModelEntry { id: "deepseek-r1:8b".into(), label: "DeepSeek R1 8B".into(), provider: "ollama".into(), context_window: 64_000, supports_thinking: true },
-            AiModelEntry { id: "llama3.1:8b".into(), label: "Llama 3.1 8B".into(), provider: "ollama".into(), context_window: 128_000, supports_thinking: false },
-        ],
-        _ => vec![
-            AiModelEntry { id: "gpt-4o-mini".into(), label: "GPT-4o mini".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
-            AiModelEntry { id: "gpt-4o".into(), label: "GPT-4o".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
-            AiModelEntry { id: "o3-mini".into(), label: "OpenAI o3-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
-            AiModelEntry { id: "o4-mini".into(), label: "OpenAI o4-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
-            AiModelEntry { id: "deepseek-chat".into(), label: "DeepSeek V3 Chat".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: false },
-            AiModelEntry { id: "deepseek-reasoner".into(), label: "DeepSeek R1 Reasoner".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: true },
-        ],
-    };
-
-    if provider == "openai" || provider == "ollama" {
+    if provider == "anthropic" {
+        if trimmed_key.is_empty() {
+            return Ok(Vec::new());
+        }
         let base = base_url.trim_end_matches('/');
         if !base.is_empty() {
             if let Ok(client) = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(10)) {
                 let url = format!("{base}/models");
-                let mut builder = client.get(&url);
-                if !api_key.trim().is_empty() {
-                    builder = builder.bearer_auth(api_key.trim());
-                }
-                if let Ok(resp) = builder.send().await {
+                if let Ok(resp) = client
+                    .get(&url)
+                    .header("x-api-key", trimmed_key)
+                    .header("anthropic-version", "2023-06-01")
+                    .send()
+                    .await
+                {
                     if resp.status().is_success() {
                         if let Ok(val) = resp.json::<Value>().await {
                             if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
-                                let mut fetched: Vec<AiModelEntry> = Vec::new();
-                                for item in arr.iter().take(120) {
+                                for item in arr.iter().take(60) {
                                     if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                                        let ctx = if id.contains("gemini") {
-                                            1_000_000
-                                        } else if id.contains("claude") || id.starts_with("o") {
-                                            200_000
-                                        } else {
-                                            128_000
-                                        };
-                                        fetched.push(AiModelEntry {
+                                        let label = item
+                                            .get("display_name")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or(id);
+                                        out.push(AiModelEntry {
                                             id: id.to_string(),
-                                            label: id.to_string(),
-                                            provider: provider.clone(),
-                                            context_window: ctx,
-                                            supports_thinking: id.contains("reason")
-                                                || id.contains("think")
-                                                || id.starts_with("o1")
-                                                || id.starts_with("o3")
-                                                || id.starts_with("o4")
-                                                || id.contains("gemini"),
+                                            label: label.to_string(),
+                                            provider: "anthropic".into(),
+                                            context_window: 200_000,
+                                            supports_thinking: true,
                                         });
                                     }
                                 }
-                                if !fetched.is_empty() {
-                                    return Ok(fetched);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            out = vec![
+                AiModelEntry { id: "claude-sonnet-4-20250514".into(), label: "Claude Sonnet 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+                AiModelEntry { id: "claude-opus-4-20250514".into(), label: "Claude Opus 4".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+                AiModelEntry { id: "claude-3-7-sonnet-latest".into(), label: "Claude 3.7 Sonnet".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: true },
+                AiModelEntry { id: "claude-3-5-haiku-latest".into(), label: "Claude 3.5 Haiku".into(), provider: "anthropic".into(), context_window: 200_000, supports_thinking: false },
+            ];
+        }
+        return Ok(out);
+    }
+
+    if provider == "ollama" {
+        let base = base_url.trim_end_matches('/');
+        if !base.is_empty() {
+            if let Ok(client) = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(6)) {
+                let url = format!("{base}/models");
+                if let Ok(resp) = client.get(&url).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(val) = resp.json::<Value>().await {
+                            if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                                for item in arr.iter().take(60) {
+                                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                        out.push(AiModelEntry {
+                                            id: id.to_string(),
+                                            label: id.to_string(),
+                                            provider: "ollama".into(),
+                                            context_window: 65_536,
+                                            supports_thinking: id.contains("r1") || id.contains("reason"),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if out.is_empty() {
+                    let tags_base = base.strip_suffix("/v1").unwrap_or(base);
+                    if let Ok(resp) = client.get(&format!("{tags_base}/api/tags")).send().await {
+                        if resp.status().is_success() {
+                            if let Ok(val) = resp.json::<Value>().await {
+                                if let Some(arr) = val.get("models").and_then(|m| m.as_array()) {
+                                    for item in arr.iter().take(60) {
+                                        if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                                            out.push(AiModelEntry {
+                                                id: name.to_string(),
+                                                label: name.to_string(),
+                                                provider: "ollama".into(),
+                                                context_window: 65_536,
+                                                supports_thinking: name.contains("r1") || name.contains("think"),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(out);
+    }
+
+    // OpenAI-compatible: only expose models if API key is provided
+    if trimmed_key.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let base = base_url.trim_end_matches('/');
+    if !base.is_empty() {
+        if let Ok(client) = proxy_state.build_client(ProxyScope::Ai, Duration::from_secs(10)) {
+            let url = format!("{base}/models");
+            if let Ok(resp) = client.get(&url).bearer_auth(trimmed_key).send().await {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                            for item in arr.iter().take(150) {
+                                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                    let ctx = if id.contains("gemini") {
+                                        1_000_000
+                                    } else if id.contains("claude") || id.starts_with("o") {
+                                        200_000
+                                    } else {
+                                        128_000
+                                    };
+                                    out.push(AiModelEntry {
+                                        id: id.to_string(),
+                                        label: id.to_string(),
+                                        provider: "openai".into(),
+                                        context_window: ctx,
+                                        supports_thinking: id.contains("reason")
+                                            || id.contains("think")
+                                            || id.starts_with("o1")
+                                            || id.starts_with("o3")
+                                            || id.starts_with("o4")
+                                            || id.contains("gemini"),
+                                    });
                                 }
                             }
                         }
@@ -907,6 +1315,27 @@ pub async fn ai_list_models(
         }
     }
 
-    defaults.extend(curated_antigravity_models());
-    Ok(defaults)
+    if out.is_empty() {
+        let lower_base = base.to_lowercase();
+        if lower_base.contains("deepseek") {
+            out = vec![
+                AiModelEntry { id: "deepseek-chat".into(), label: "DeepSeek V3 Chat".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: false },
+                AiModelEntry { id: "deepseek-reasoner".into(), label: "DeepSeek R1 Reasoner".into(), provider: "openai".into(), context_window: 64_000, supports_thinking: true },
+            ];
+        } else if lower_base.contains("groq") {
+            out = vec![
+                AiModelEntry { id: "llama-3.3-70b-versatile".into(), label: "Llama 3.3 70B Versatile".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
+                AiModelEntry { id: "qwen-qwq-32b".into(), label: "Qwen QwQ 32B".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: true },
+            ];
+        } else {
+            out = vec![
+                AiModelEntry { id: "gpt-4o-mini".into(), label: "GPT-4o mini".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
+                AiModelEntry { id: "gpt-4o".into(), label: "GPT-4o".into(), provider: "openai".into(), context_window: 128_000, supports_thinking: false },
+                AiModelEntry { id: "o3-mini".into(), label: "OpenAI o3-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
+                AiModelEntry { id: "o4-mini".into(), label: "OpenAI o4-mini".into(), provider: "openai".into(), context_window: 200_000, supports_thinking: true },
+            ];
+        }
+    }
+
+    Ok(out)
 }

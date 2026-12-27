@@ -4,6 +4,32 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux)
+- **Честный список моделей только для подключённых провайдеров ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs), [antigravity.rs](src-tauri/src/antigravity.rs)):**
+  - Если API-ключ не вставлен и аккаунт Antigravity не подключён (а Ollama не запущена), список моделей теперь пуст с подсказкой для настройки — убраны фиктивные модели по умолчанию.
+  - Из списка моделей Antigravity убраны дубли с суффиксами уровней рассуждения вроде `Gemini Hydrogen (High)` и `(XHigh)`: в списке только базовые модели (`Gemini Hydrogen`, `Gemini Helium` и др.), а глубина размышлений выбирается отдельно в **Режиме рассуждения**.
+  - Поиск `agy` CLI на Windows расширен дополнительными путями и `where.exe`, добавлены кнопка проверки статуса/обновления при фокусе окна и 180-секундный таймаут ожидания браузера.
+- **Убран уровень рассуждения `Max` ([types.ts](src/types.ts), [AiPanel.tsx](src/components/AiPanel.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Оставлены уровни `Выкл`, `Низкий (Low)`, `Средний (Med)`, `Высокий (High)`, `Ультра (XHigh)`.
+- **Поиск ИИ-агента в интернете ([ai.rs](src-tauri/src/ai.rs), [AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Добавлены нативные инструменты `web_search` и `web_fetch` с поддержкой встроенного прокси IDE — ИИ-агент и режим Автономии могут искать документацию, ответы и читать веб-страницы напрямую в интернете.
+- **Большой выбор шрифтов и наборов иконок ([main.tsx](src/main.tsx), [icons.tsx](src/utils/icons.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Встроено более 20 новых шрифтов для кода и интерфейса (`Cascadia Code`, `Geist Mono/Sans`, `Iosevka`, `Victor Mono`, `Martian Mono`, `Source Code Pro`, `Roboto Mono`, `Ubuntu Mono`, `Inconsolata`, `PT Mono`, `Space Mono`, `Manrope`, `Rubik` и др.) с оффлайн-бандлингом.
+  - Добавлено 10 наборов иконок проводника (`Material Icons`, `VS Code Seti`, `Catppuccin Pastel`, `Neon Outline`, `Dev Pill Tags`, `Pixel / Retro`, `Vibrant Badges`, `Velox Color`, `Minimal Monochrome`, `No Icons`) с живым предпросмотром и распознаванием 50+ расширений и спец-папок.
+
+### 🇬🇧 English (Desktop PC Only)
+- **Connected-Only AI Model Picker & Clean Model Names ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs), [antigravity.rs](src-tauri/src/antigravity.rs)):**
+  - Models are now hidden whenever no API key is entered, Antigravity is not signed in, and Ollama is unreachable (instead of showing hardcoded fallback models).
+  - Deduplicated Antigravity effort variants (`Gemini Hydrogen (High)` / `(XHigh)`) into clean base entries controlled separately by Reasoning Effort, and improved Windows `agy` discovery + browser login timeout handling.
+- **Removed `Max` Reasoning Level ([types.ts](src/types.ts), [AiPanel.tsx](src/components/AiPanel.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Kept `None`, `Low`, `Medium`, `High`, and `XHigh`.
+- **AI Agent Internet Web Search ([ai.rs](src-tauri/src/ai.rs), [AiPanel.tsx](src/components/AiPanel.tsx)):**
+  - Added built-in `web_search` and `web_fetch` agent tools routed through the IDE Proxy so Agent and Autonomy modes can search the web and read online documentation.
+- **Expanded Bundled Fonts & Icon Themes ([main.tsx](src/main.tsx), [icons.tsx](src/utils/icons.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Bundled 20+ coding and UI fonts offline via `@fontsource` and added 10 explorer icon themes with a live preview grid and 50+ file/folder icon rules.
+
 ## [0.8.0] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux)

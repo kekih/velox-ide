@@ -53,8 +53,16 @@ pub fn resolve_agy_binary() -> Option<PathBuf> {
 
     #[cfg(windows)]
     {
+        let mut candidates: Vec<PathBuf> = Vec::new();
         if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            let p = Path::new(&local_app).join("agy").join("bin").join("agy.exe");
+            candidates.push(Path::new(&local_app).join("agy").join("bin").join("agy.exe"));
+            candidates.push(Path::new(&local_app).join("Programs").join("antigravity").join("bin").join("agy.exe"));
+            candidates.push(Path::new(&local_app).join("Programs").join("Antigravity").join("bin").join("agy.exe"));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            candidates.push(Path::new(&profile).join(".agy").join("bin").join("agy.exe"));
+        }
+        for p in candidates {
             if p.is_file() {
                 return Some(p);
             }
@@ -65,6 +73,20 @@ pub fn resolve_agy_binary() -> Option<PathBuf> {
                     let cand = dir.join(name);
                     if cand.is_file() {
                         return Some(cand);
+                    }
+                }
+            }
+        }
+        let mut where_cmd = Command::new("where.exe");
+        where_cmd.arg("agy");
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        where_cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = where_cmd.output() {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let p = PathBuf::from(line.trim());
+                    if p.is_file() {
+                        return Some(p);
                     }
                 }
             }
@@ -251,17 +273,38 @@ pub async fn agy_login(proxy_state: State<'_, ProxyState>) -> Result<Antigravity
         let mut cmd = Command::new(&bin);
         cmd.arg("login");
         apply_proxy_env(&mut cmd, &proxy_clone);
-        let out = cmd
-            .output()
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("Failed to start agy login: {e}"))?;
-        if !out.status.success() {
-            let msg = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            )
-            .trim()
-            .to_string();
+
+        let start = std::time::Instant::now();
+        let timeout = std::time::Duration::from_secs(180);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {
+                    if start.elapsed() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("Время ожидания входа в браузере истекло (180 сек). Попробуйте снова.".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                Err(e) => return Err(format!("Ошибка ожидания agy login: {e}")),
+            }
+        };
+
+        if !status.success() {
+            let mut err_buf = String::new();
+            if let Some(mut se) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut se, &mut err_buf);
+            }
+            let mut out_buf = String::new();
+            if let Some(mut so) = child.stdout.take() {
+                let _ = std::io::Read::read_to_string(&mut so, &mut out_buf);
+            }
+            let msg = format!("{err_buf}\n{out_buf}").trim().to_string();
             if !msg.is_empty() {
                 return Err(msg);
             }
@@ -289,8 +332,113 @@ pub async fn agy_logout(proxy_state: State<'_, ProxyState>) -> Result<Antigravit
     .map_err(|e| format!("Antigravity logout task failed: {e}"))?
 }
 
+fn normalize_agy_model_id_and_label(raw_id: &str, raw_label: &str) -> (String, String) {
+    let mut id = raw_id.trim().to_string();
+    for suffix in ["-xhigh", "-high", "-medium", "-low", "-none", "-max"] {
+        if let Some(base) = id.strip_suffix(suffix) {
+            id = base.to_string();
+            break;
+        }
+    }
+    let mut label = if raw_label.trim().is_empty() {
+        id.clone()
+    } else {
+        raw_label.trim().to_string()
+    };
+    for tag in [" (XHigh)", " (High)", " (Medium)", " (Low)", " (None)", " (Max)", " (Extra High)"] {
+        if let Some(base_lbl) = label.strip_suffix(tag) {
+            label = base_lbl.trim().to_string();
+            break;
+        }
+    }
+    (id, label)
+}
+
+fn fetch_raw_agy_model_ids(bin: &Path, proxy_state: &ProxyState) -> Vec<(String, String)> {
+    let mut cmd = Command::new(bin);
+    cmd.arg("models");
+    apply_proxy_env(&mut cmd, proxy_state);
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut pairs = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Fetching")
+            || trimmed.starts_with("Available")
+        {
+            continue;
+        }
+        if let Some((id, label)) = trimmed.split_once('\t') {
+            let cid = id.trim().to_string();
+            let clbl = label.trim().to_string();
+            if !cid.is_empty() {
+                pairs.push((cid, clbl));
+            }
+        }
+    }
+    pairs
+}
+
+fn resolve_agy_runtime_model(
+    bin: &Path,
+    proxy_state: &ProxyState,
+    requested_model: &str,
+    effort: &str,
+) -> String {
+    let req = requested_model.trim();
+    if req.is_empty() {
+        return String::new();
+    }
+    let raw_pairs = fetch_raw_agy_model_ids(bin, proxy_state);
+    if raw_pairs.is_empty() {
+        return req.to_string();
+    }
+    if raw_pairs.iter().any(|(id, _)| id.eq_ignore_ascii_case(req)) {
+        return req.to_string();
+    }
+    let mapped_effort = match effort {
+        "none" => "low",
+        "low" | "medium" | "high" | "xhigh" => effort,
+        "max" => "xhigh",
+        _ => "medium",
+    };
+    let candidates = [
+        format!("{req}-{mapped_effort}"),
+        format!("{req}-medium"),
+        format!("{req}-high"),
+        format!("{req}-low"),
+        format!("{req}-xhigh"),
+    ];
+    for cand in candidates {
+        if let Some((found, _)) = raw_pairs.iter().find(|(id, _)| id.eq_ignore_ascii_case(&cand)) {
+            return found.clone();
+        }
+    }
+    req.to_string()
+}
+
 pub fn curated_antigravity_models() -> Vec<AiModelEntry> {
     vec![
+        AiModelEntry {
+            id: "gemini-4-hydrogen".to_string(),
+            label: "Gemini Hydrogen".to_string(),
+            provider: "antigravity".to_string(),
+            context_window: 1_000_000,
+            supports_thinking: true,
+        },
+        AiModelEntry {
+            id: "gemini-helium".to_string(),
+            label: "Gemini Helium".to_string(),
+            provider: "antigravity".to_string(),
+            context_window: 1_000_000,
+            supports_thinking: true,
+        },
         AiModelEntry {
             id: "gemini-4-neon".to_string(),
             label: "Gemini 4 Neon".to_string(),
@@ -301,41 +449,6 @@ pub fn curated_antigravity_models() -> Vec<AiModelEntry> {
         AiModelEntry {
             id: "gemini-4-carbon".to_string(),
             label: "Gemini 4 Carbon".to_string(),
-            provider: "antigravity".to_string(),
-            context_window: 1_000_000,
-            supports_thinking: true,
-        },
-        AiModelEntry {
-            id: "gemini-4-hydrogen-high".to_string(),
-            label: "Gemini Hydrogen (High)".to_string(),
-            provider: "antigravity".to_string(),
-            context_window: 1_000_000,
-            supports_thinking: true,
-        },
-        AiModelEntry {
-            id: "gemini-4-hydrogen-medium".to_string(),
-            label: "Gemini Hydrogen (Medium)".to_string(),
-            provider: "antigravity".to_string(),
-            context_window: 1_000_000,
-            supports_thinking: true,
-        },
-        AiModelEntry {
-            id: "gemini-4-hydrogen-low".to_string(),
-            label: "Gemini Hydrogen (Low)".to_string(),
-            provider: "antigravity".to_string(),
-            context_window: 1_000_000,
-            supports_thinking: true,
-        },
-        AiModelEntry {
-            id: "gemini-helium-high".to_string(),
-            label: "Gemini Helium (High)".to_string(),
-            provider: "antigravity".to_string(),
-            context_window: 1_000_000,
-            supports_thinking: true,
-        },
-        AiModelEntry {
-            id: "gemini-helium-xhigh".to_string(),
-            label: "Gemini Helium (XHigh)".to_string(),
             provider: "antigravity".to_string(),
             context_window: 1_000_000,
             supports_thinking: true,
@@ -353,46 +466,28 @@ pub fn curated_antigravity_models() -> Vec<AiModelEntry> {
 #[tauri::command]
 pub async fn agy_list_models(proxy_state: State<'_, ProxyState>) -> Result<Vec<AiModelEntry>, String> {
     let Some(bin) = resolve_agy_binary() else {
-        return Ok(curated_antigravity_models());
+        return Ok(Vec::new());
     };
     let proxy_clone = ProxyState::from_config(proxy_state.get_config());
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cmd = Command::new(&bin);
-        cmd.arg("models");
-        apply_proxy_env(&mut cmd, &proxy_clone);
-        let Ok(out) = cmd.output() else {
-            return curated_antigravity_models();
-        };
-        if !out.status.success() {
-            return curated_antigravity_models();
+        let status = run_agy_status_sync(&proxy_clone, false);
+        if !status.cli_available || !status.signed_in {
+            return Vec::new();
         }
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut parsed = Vec::new();
-        for line in stdout.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty()
-                || trimmed.starts_with("Fetching")
-                || trimmed.starts_with("Available")
-            {
+        let raw_pairs = fetch_raw_agy_model_ids(&bin, &proxy_clone);
+        let mut parsed: Vec<AiModelEntry> = Vec::new();
+        for (raw_id, raw_lbl) in raw_pairs {
+            let (base_id, base_lbl) = normalize_agy_model_id_and_label(&raw_id, &raw_lbl);
+            if base_id.is_empty() || parsed.iter().any(|m| m.id == base_id) {
                 continue;
             }
-            if let Some((id, label)) = trimmed.split_once('\t') {
-                let clean_id = id.trim().to_string();
-                let clean_lbl = label.trim().to_string();
-                if !clean_id.is_empty() {
-                    parsed.push(AiModelEntry {
-                        id: clean_id,
-                        label: if clean_lbl.is_empty() {
-                            id.trim().to_string()
-                        } else {
-                            clean_lbl
-                        },
-                        provider: "antigravity".to_string(),
-                        context_window: 1_000_000,
-                        supports_thinking: true,
-                    });
-                }
-            }
+            parsed.push(AiModelEntry {
+                id: base_id,
+                label: base_lbl,
+                provider: "antigravity".to_string(),
+                context_window: 1_000_000,
+                supports_thinking: true,
+            });
         }
         if parsed.is_empty() {
             curated_antigravity_models()
@@ -451,14 +546,18 @@ pub async fn run_agy_stream(
         cmd.arg("-p").arg(&prompt_text);
         cmd.args(["--output-format", "stream-json"]);
 
-        if !model.is_empty() {
-            cmd.args(["--model", &model]);
-        }
-
         let clean_effort = match effort.trim().to_lowercase().as_str() {
-            "none" | "low" | "medium" | "high" | "xhigh" | "max" => effort.trim().to_lowercase(),
+            "none" | "low" | "medium" | "high" | "xhigh" => effort.trim().to_lowercase(),
+            "max" => "xhigh".to_string(),
             _ => "medium".to_string(),
         };
+        if !model.is_empty() {
+            let resolved_model =
+                resolve_agy_runtime_model(&bin, &proxy_clone, &model, &clean_effort);
+            if !resolved_model.is_empty() {
+                cmd.args(["--model", &resolved_model]);
+            }
+        }
         cmd.args(["--effort", &clean_effort]);
 
         if agent_mode == "ask" {

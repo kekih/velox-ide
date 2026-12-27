@@ -109,6 +109,8 @@ pub fn run() {
             ai::ai_chat_cancel,
             ai::ai_complete_fim,
             ai::ai_list_models,
+            ai::ai_web_search,
+            ai::ai_fetch_webpage,
             ai::ai_run_command,
             antigravity::agy_get_status,
             antigravity::agy_login,

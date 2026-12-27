@@ -142,9 +142,21 @@ export function mergeSettings(
   partial: Partial<VeloxSettings> | null | undefined
 ): VeloxSettings {
   if (!partial) return { ...DEFAULT_SETTINGS };
+  const rawEffort = (partial as { aiReasoningEffort?: string }).aiReasoningEffort;
+  const normalizedEffort: VeloxSettings["aiReasoningEffort"] =
+    rawEffort === "max"
+      ? "xhigh"
+      : rawEffort === "none" ||
+        rawEffort === "low" ||
+        rawEffort === "medium" ||
+        rawEffort === "high" ||
+        rawEffort === "xhigh"
+      ? rawEffort
+      : DEFAULT_SETTINGS.aiReasoningEffort;
   return {
     ...DEFAULT_SETTINGS,
     ...partial,
+    aiReasoningEffort: normalizedEffort,
     lspServers: {
       ...DEFAULT_SETTINGS.lspServers,
       ...(partial.lspServers ?? {}),

@@ -58,6 +58,7 @@ import type {
   VeloxSettings,
 } from "../types";
 import { getStrings } from "../utils/i18n";
+import { FileIcon } from "../utils/icons";
 import { resetLspCache } from "../utils/lspClient";
 import { DEFAULT_SETTINGS, mergeSettings } from "../utils/settingsStore";
 
@@ -109,11 +110,24 @@ const ACCENT_SWATCHES = [
 ];
 
 const EDITOR_FONT_PRESETS = [
-  { label: "JetBrains Mono (Bundled)", value: "'JetBrains Mono', monospace" },
-  { label: "Fira Code (Bundled)", value: "'Fira Code', monospace" },
+  { label: "JetBrains Mono (Bundled, Ligatures)", value: "'JetBrains Mono', monospace" },
+  { label: "Fira Code (Bundled, Ligatures)", value: "'Fira Code', monospace" },
+  { label: "Cascadia Code (Bundled, Ligatures)", value: "'Cascadia Code', monospace" },
   { label: "IBM Plex Mono (Bundled)", value: "'IBM Plex Mono', monospace" },
-  { label: "Cascadia Code (System)", value: "'Cascadia Code', Consolas, monospace" },
+  { label: "Geist Mono (Bundled)", value: "'Geist Mono', monospace" },
+  { label: "Iosevka (Bundled, Narrow)", value: "'Iosevka', monospace" },
+  { label: "Victor Mono (Bundled, Cursive Italics)", value: "'Victor Mono', monospace" },
+  { label: "Martian Mono (Bundled, Cyrillic)", value: "'Martian Mono', monospace" },
+  { label: "Source Code Pro (Bundled)", value: "'Source Code Pro', monospace" },
+  { label: "Roboto Mono (Bundled)", value: "'Roboto Mono', monospace" },
+  { label: "Ubuntu Mono (Bundled)", value: "'Ubuntu Mono', monospace" },
+  { label: "Inconsolata (Bundled)", value: "'Inconsolata', monospace" },
+  { label: "PT Mono (Bundled, Cyrillic)", value: "'PT Mono', monospace" },
+  { label: "Red Hat Mono (Bundled)", value: "'Red Hat Mono', monospace" },
+  { label: "Space Mono (Bundled)", value: "'Space Mono', monospace" },
   { label: "Consolas (System)", value: "Consolas, 'Courier New', monospace" },
+  { label: "Monaco / Menlo (macOS / System)", value: "Menlo, Monaco, Consolas, monospace" },
+  { label: "Courier New (Classic System)", value: "'Courier New', monospace" },
 ];
 
 const UI_FONT_PRESETS = [
@@ -121,9 +135,38 @@ const UI_FONT_PRESETS = [
     label: "Inter (Bundled)",
     value: "'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif",
   },
+  { label: "Geist Sans (Bundled)", value: "'Geist Sans', system-ui, sans-serif" },
+  { label: "Manrope (Bundled)", value: "'Manrope', system-ui, sans-serif" },
+  { label: "Plus Jakarta Sans (Bundled)", value: "'Plus Jakarta Sans', system-ui, sans-serif" },
+  { label: "IBM Plex Sans (Bundled)", value: "'IBM Plex Sans', system-ui, sans-serif" },
+  { label: "Rubik (Bundled, Cyrillic)", value: "'Rubik', system-ui, sans-serif" },
+  { label: "Ubuntu (Bundled, Cyrillic)", value: "'Ubuntu', system-ui, sans-serif" },
+  { label: "Roboto (Bundled)", value: "'Roboto', system-ui, sans-serif" },
+  { label: "Open Sans (Bundled)", value: "'Open Sans', system-ui, sans-serif" },
+  { label: "DM Sans (Bundled)", value: "'DM Sans', system-ui, sans-serif" },
+  { label: "Nunito (Bundled, Rounded)", value: "'Nunito', system-ui, sans-serif" },
   { label: "Segoe UI / System", value: "'Segoe UI', system-ui, sans-serif" },
   { label: "JetBrains Mono UI", value: "'JetBrains Mono', monospace" },
+  { label: "Geist Mono UI", value: "'Geist Mono', monospace" },
   { label: "IBM Plex Mono UI", value: "'IBM Plex Mono', monospace" },
+];
+
+const ICON_PACK_OPTIONS: Array<{
+  id: IconPackId;
+  label: string;
+  descRu: string;
+  descEn: string;
+}> = [
+  { id: "velox-color", label: "Velox Color", descRu: "Классические цветные контуры по языкам", descEn: "Semantic colored outline icons" },
+  { id: "material-icons", label: "Material Icons", descRu: "Яркая палитра + умные папки src/git/config", descEn: "Vibrant Material palette + semantic folders" },
+  { id: "vscode-seti", label: "VS Code Seti", descRu: "Стиль стандартных иконок VS Code", descEn: "Classic VS Code Seti color palette" },
+  { id: "catppuccin-icons", label: "Catppuccin Pastel", descRu: "Мягкие пастельные тона Catppuccin Mocha", descEn: "Soft Catppuccin Mocha pastel colors" },
+  { id: "vibrant-badges", label: "Vibrant Badges (TS/RS/PY)", descRu: "Квадратные цветные бейджи с кодом языка", descEn: "Bold square color extension badges" },
+  { id: "neon-outline", label: "Neon Outline", descRu: "Киберпанк-неон со свечением", descEn: "Glowing neon outline icons" },
+  { id: "nerd-glyphs", label: "Dev Pill Tags", descRu: "Аккуратные капсулы с расширением", descEn: "Compact pill extension tags" },
+  { id: "pixel-blocks", label: "Pixel / Retro", descRu: "Ретро-пиксельные блочные значки", descEn: "Retro pixel block icons" },
+  { id: "monochrome", label: "Minimal Monochrome", descRu: "Строгий минималистичный монохром", descEn: "Clean monochrome icons" },
+  { id: "minimal-text", label: "No Icons (Text Only)", descRu: "Только названия файлов без значков", descEn: "Hide all file & folder icons" },
 ];
 
 const AI_PRESETS: Array<{
@@ -136,7 +179,7 @@ const AI_PRESETS: Array<{
     label: "Antigravity (Аккаунт)",
     provider: "antigravity",
     baseUrl: "agy://local",
-    model: "gemini-4-neon",
+    model: "gemini-4-hydrogen",
   },
   {
     label: "OpenAI",
@@ -245,6 +288,16 @@ export function SettingsView({
     poll();
     const t = window.setInterval(poll, 2500);
     return () => window.clearInterval(t);
+  }, [category]);
+
+  useEffect(() => {
+    if (category !== "ai" || !isTauriRuntime()) return;
+    const refreshAgy = () => {
+      void antigravityApi.getStatus(true).then(setAgyStatus).catch(() => {});
+    };
+    refreshAgy();
+    window.addEventListener("focus", refreshAgy);
+    return () => window.removeEventListener("focus", refreshAgy);
   }, [category]);
 
   const patchDiscord = <K extends keyof DiscordRpcSettings>(
@@ -1086,9 +1139,60 @@ export function SettingsView({
             )}
 
           {(q || category === "icons") &&
-            matchesFilter("icon", "explorer", "folder", "arrow", "badge") && (
+            matchesFilter("icon", "explorer", "folder", "arrow", "badge", "иконки", "набор", "значки") && (
               <section className="settings-section">
                 <h3>Icons &amp; Explorer</h3>
+
+                <div className="icon-pack-preview-row">
+                  <span className="icon-pack-preview-title">
+                    {settings.language === "ru" ? "Предпросмотр набора:" : "Pack Preview:"}
+                  </span>
+                  {[
+                    { name: "src", isDir: true, expanded: true },
+                    { name: ".github", isDir: true, expanded: false },
+                    { name: "App.tsx", isDir: false },
+                    { name: "main.rs", isDir: false },
+                    { name: "Main.java", isDir: false },
+                    { name: "bot.py", isDir: false },
+                    { name: "package.json", isDir: false },
+                    { name: "styles.css", isDir: false },
+                    { name: "schema.sql", isDir: false },
+                    { name: "deploy.sh", isDir: false },
+                    { name: "README.md", isDir: false },
+                    { name: "logo.png", isDir: false },
+                  ].map((item) => (
+                    <span key={item.name} className="icon-pack-preview-item">
+                      <FileIcon
+                        name={item.name}
+                        isDir={item.isDir}
+                        expanded={item.expanded}
+                        pack={settings.iconPack}
+                        size={settings.iconSize}
+                      />
+                      <span>{item.name}</span>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="icon-pack-grid">
+                  {ICON_PACK_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`icon-pack-card ${settings.iconPack === opt.id ? "active" : ""}`}
+                      onClick={() => patch("iconPack", opt.id)}
+                    >
+                      <div className="icon-pack-card-icons">
+                        <FileIcon name="src" isDir expanded pack={opt.id} size="medium" />
+                        <FileIcon name="App.tsx" isDir={false} pack={opt.id} size="medium" />
+                        <FileIcon name="main.rs" isDir={false} pack={opt.id} size="medium" />
+                        <FileIcon name="package.json" isDir={false} pack={opt.id} size="medium" />
+                      </div>
+                      <strong>{opt.label}</strong>
+                      <span>{settings.language === "ru" ? opt.descRu : opt.descEn}</span>
+                    </button>
+                  ))}
+                </div>
 
                 <div className="setting-row">
                   <div>
@@ -1104,10 +1208,11 @@ export function SettingsView({
                       patch("iconPack", e.target.value as IconPackId)
                     }
                   >
-                    <option value="velox-color">Velox Color</option>
-                    <option value="vibrant-badges">Vibrant Badges (TS/RS/PY)</option>
-                    <option value="monochrome">Minimal Monochrome</option>
-                    <option value="minimal-text">No Icons (Text Only)</option>
+                    {ICON_PACK_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -1686,24 +1791,43 @@ export function SettingsView({
                           type="button"
                           className="primary-btn"
                           disabled={agyBusy}
-                          onClick={() => {
+                          onClick={async () => {
                             setAgyBusy(true);
-                            void antigravityApi
-                              .login()
-                              .then((st) => {
-                                setAgyStatus(st);
-                                if (st.signedIn) {
+                            try {
+                              const fresh = await antigravityApi.getStatus(false).catch(() => null);
+                              if (fresh) {
+                                setAgyStatus(fresh);
+                                if (!fresh.cliAvailable) {
+                                  onNotify("agy CLI не обнаружен. Установите Antigravity CLI и нажмите «Обновить».");
+                                  return;
+                                }
+                                if (fresh.signedIn) {
                                   onUpdateSettings({
                                     ...settings,
                                     aiProvider: "antigravity",
                                     aiModel:
-                                      settings.aiModel || "gemini-4-neon",
+                                      settings.aiModel || "gemini-4-hydrogen",
                                   });
-                                  onNotify(`Выполнен вход в Antigravity: ${st.email}`);
+                                  onNotify(`Выполнен вход в Antigravity: ${fresh.email}`);
+                                  return;
                                 }
-                              })
-                              .catch((e) => onNotify(String(e)))
-                              .finally(() => setAgyBusy(false));
+                              }
+                              const st = await antigravityApi.login();
+                              setAgyStatus(st);
+                              if (st.signedIn) {
+                                onUpdateSettings({
+                                  ...settings,
+                                  aiProvider: "antigravity",
+                                  aiModel:
+                                    settings.aiModel || "gemini-4-hydrogen",
+                                });
+                                onNotify(`Выполнен вход в Antigravity: ${st.email}`);
+                              }
+                            } catch (e) {
+                              onNotify(String(e));
+                            } finally {
+                              setAgyBusy(false);
+                            }
                           }}
                         >
                           <Sparkles size={13} />
@@ -1719,7 +1843,7 @@ export function SettingsView({
                                 onUpdateSettings({
                                   ...settings,
                                   aiProvider: "antigravity",
-                                  aiModel: "gemini-4-neon",
+                                  aiModel: settings.aiModel || "gemini-4-hydrogen",
                                 })
                               }
                             >
@@ -1756,7 +1880,7 @@ export function SettingsView({
                         }}
                       >
                         <RefreshCw size={13} />
-                        <span>Лимиты</span>
+                        <span>{agyStatus?.signedIn ? "Лимиты" : "Проверить agy"}</span>
                       </button>
                     </div>
                   </div>
@@ -1826,7 +1950,11 @@ export function SettingsView({
                   </div>
                   <select
                     className="select-input"
-                    value={settings.aiReasoningEffort || "medium"}
+                    value={
+                      (settings.aiReasoningEffort as string) === "max"
+                        ? "xhigh"
+                        : settings.aiReasoningEffort || "medium"
+                    }
                     onChange={(e) =>
                       patch("aiReasoningEffort", e.target.value as AiReasoningEffort)
                     }
@@ -1836,7 +1964,6 @@ export function SettingsView({
                     <option value="medium">Средний (Medium)</option>
                     <option value="high">Высокий (High)</option>
                     <option value="xhigh">Ультра (XHigh)</option>
-                    <option value="max">Максимум (Max)</option>
                   </select>
                 </div>
 
