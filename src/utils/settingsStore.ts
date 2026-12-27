@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
 
   sidebarPosition: "left",
   showActivityBar: true,
+  activityBarHiddenIds: [],
   showStatusBar: true,
   showBreadcrumbs: true,
   showTabCloseButtons: true,

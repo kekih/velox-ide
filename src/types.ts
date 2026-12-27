@@ -449,6 +449,7 @@ export interface VeloxSettings {
 
   sidebarPosition: SidebarPosition;
   showActivityBar: boolean;
+  activityBarHiddenIds?: string[];
   showStatusBar: boolean;
   showBreadcrumbs: boolean;
   showTabCloseButtons: boolean;

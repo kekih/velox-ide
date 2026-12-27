@@ -4,6 +4,23 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)
+- **🧪 Исправлен экспорт в Obsidian (`.canvas`) и стрелки на карте в IDE ([experimental.rs](src-tauri/src/experimental.rs), [ArchitectureCanvasModal.tsx](src/components/ArchitectureCanvasModal.tsx)):**
+  - Крупные слои теперь аккуратно раскладываются в **многоколоночную сетку** (2–3 колонки внутри группы) с увеличенными отступами (`170px` между слоями) — карточки больше не сжимаются в узкую вертикальную полосу, а загромождающие подписи на рёбрах в `.canvas` убраны.
+  - Реализована умная маршрутизация стрелок (`right→left`, `left→right`, `bottom→top`, `top→bottom`) в зависимости от реального положения узлов + авто-вписывание графа в экран (`Fit View`) при открытии — стрелки больше не уходят за край в пустоту.
+- **Прокрутка и настройка кнопок левой панели (`ActivityBar`) ([ActivityBar.tsx](src/components/ActivityBar.tsx), [styles.css](src/styles.css), [App.tsx](src/App.tsx)):**
+  - Добавлена плавная вертикальная прокрутка кнопок `ActivityBar` вверх/вниз при нехватке высоты окна (без сжатия и обрезания иконок).
+  - По нажатию на кнопку **Настроить кнопки (`SlidersHorizontal`)** или по правому клику на панель открывается меню с галочками, где можно выбрать, какие кнопки скрыть, а какие оставить (сохраняется в `settings.json`).
+
+### 🇬🇧 English (Desktop PC Only · Experimental Features)
+- **🧪 Fixed Obsidian `.canvas` Layout & IDE Edge Routing ([experimental.rs](src-tauri/src/experimental.rs), [ArchitectureCanvasModal.tsx](src/components/ArchitectureCanvasModal.tsx)):**
+  - Compact multi-column sub-grids per layer with wider group spacing and clean unlabeled `.canvas` connectors.
+  - Direction-aware side attachment (`right→left`, `left→right`, `bottom→top`, `top→bottom`) and automatic `Fit View` framing on load so all nodes and arrows stay cleanly within bounds.
+- **Scrollable & Customizable Activity Bar ([ActivityBar.tsx](src/components/ActivityBar.tsx), [styles.css](src/styles.css)):**
+  - Enabled vertical scrolling when Activity Bar buttons overflow, plus an interactive toggle checklist (button & right-click menu) to show/hide individual sidebar buttons persistently.
+
 ## [0.7.2] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)

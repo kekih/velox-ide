@@ -3187,6 +3187,17 @@ export function App() {
       androidMode={settings.ideMode === "android"}
       aiRunning={aiRunning}
       language={settings.language}
+      hiddenIds={settings.activityBarHiddenIds ?? []}
+      onToggleHiddenId={(btnId) => {
+        const current = settings.activityBarHiddenIds ?? [];
+        const next = current.includes(btnId)
+          ? current.filter((x) => x !== btnId)
+          : [...current, btnId];
+        updateSettings({ ...settings, activityBarHiddenIds: next });
+      }}
+      onResetHiddenIds={() =>
+        updateSettings({ ...settings, activityBarHiddenIds: [] })
+      }
       experimentalDesktop={
         !isMobileLayout && !isAndroidNative && settings.experimental?.enabled
           ? {

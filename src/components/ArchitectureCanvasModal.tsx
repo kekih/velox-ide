@@ -48,11 +48,36 @@ export function ArchitectureCanvasModal({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [layerFilter, setLayerFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [pan, setPan] = useState({ x: 40, y: 80 });
-  const [zoom, setZoom] = useState(0.75);
+  const [pan, setPan] = useState({ x: 30, y: 30 });
+  const [zoom, setZoom] = useState(0.68);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null
   );
+
+  const fitToViewport = useCallback((nodesList: ArchNode[]) => {
+    if (nodesList.length === 0) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of nodesList) {
+      if (n.x < minX) minX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.x + n.width > maxX) maxX = n.x + n.width;
+      if (n.y + n.height > maxY) maxY = n.y + n.height;
+    }
+    const vw = viewportRef.current?.clientWidth || 760;
+    const vh = viewportRef.current?.clientHeight || 520;
+    const contentW = Math.max(300, maxX - minX + 80);
+    const contentH = Math.max(240, maxY - minY + 80);
+    const fitZoom = Math.min(0.95, Math.max(0.28, Math.min(vw / contentW, vh / contentH)));
+    setZoom(Number(fitZoom.toFixed(2)));
+    setPan({
+      x: Math.round((vw - (maxX - minX) * fitZoom) / 2 - minX * fitZoom),
+      y: Math.round((vh - (maxY - minY) * fitZoom) / 2 - minY * fitZoom),
+    });
+  }, []);
 
   const loadGraph = useCallback(async () => {
     if (!workspacePath) return;
@@ -62,13 +87,14 @@ export function ArchitectureCanvasModal({
       setGraph(res);
       if (res.nodes.length > 0) {
         setSelectedNodeId(res.nodes[0].id);
+        window.setTimeout(() => fitToViewport(res.nodes), 30);
       }
     } catch (err) {
       onNotify(String(err));
     } finally {
       setLoading(false);
     }
-  }, [workspacePath, onNotify]);
+  }, [workspacePath, onNotify, fitToViewport]);
 
   useEffect(() => {
     if (open && workspacePath) {
@@ -292,11 +318,8 @@ export function ArchitectureCanvasModal({
             <button
               type="button"
               className="icon-btn"
-              title={isRu ? "Сбросить вид" : "Reset View"}
-              onClick={() => {
-                setPan({ x: 40, y: 80 });
-                setZoom(0.75);
-              }}
+              title={isRu ? "Вместить всё" : "Fit View"}
+              onClick={() => fitToViewport(filteredNodes)}
             >
               <Maximize2 size={13} />
             </button>
@@ -305,6 +328,7 @@ export function ArchitectureCanvasModal({
 
         <div className="exp-canvas-split">
           <div
+            ref={viewportRef}
             className="exp-canvas-viewport"
             onMouseDown={(e) => {
               if ((e.target as HTMLElement).closest(".exp-canvas-node")) return;
@@ -355,7 +379,7 @@ export function ArchitectureCanvasModal({
                   transformOrigin: "0 0",
                 }}
               >
-                <svg className="exp-canvas-svg" width={4200} height={4200}>
+                <svg className="exp-canvas-svg" width={6000} height={4500}>
                   <defs>
                     <marker
                       id="veloxArrow"
@@ -382,12 +406,42 @@ export function ArchitectureCanvasModal({
                     const src = nodeMap.get(edge.from);
                     const dst = nodeMap.get(edge.to);
                     if (!src || !dst) return null;
-                    const x1 = src.x + src.width;
-                    const y1 = src.y + src.height / 2;
-                    const x2 = dst.x;
-                    const y2 = dst.y + dst.height / 2;
-                    const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
-                    const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+                    let x1: number;
+                    let y1: number;
+                    let x2: number;
+                    let y2: number;
+                    let d: string;
+
+                    if (dst.x > src.x + src.width * 0.6) {
+                      x1 = src.x + src.width;
+                      y1 = src.y + src.height / 2;
+                      x2 = dst.x;
+                      y2 = dst.y + dst.height / 2;
+                      const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
+                      d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+                    } else if (dst.x + dst.width * 0.6 < src.x) {
+                      x1 = src.x;
+                      y1 = src.y + src.height / 2;
+                      x2 = dst.x + dst.width;
+                      y2 = dst.y + dst.height / 2;
+                      const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
+                      d = `M ${x1} ${y1} C ${x1 - dx} ${y1}, ${x2 + dx} ${y2}, ${x2} ${y2}`;
+                    } else if (dst.y >= src.y) {
+                      x1 = src.x + src.width * 0.5;
+                      y1 = src.y + src.height;
+                      x2 = dst.x + dst.width * 0.5;
+                      y2 = dst.y;
+                      const dy = Math.max(40, Math.abs(y2 - y1) * 0.45);
+                      d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+                    } else {
+                      x1 = src.x + src.width * 0.5;
+                      y1 = src.y;
+                      x2 = dst.x + dst.width * 0.5;
+                      y2 = dst.y + dst.height;
+                      const dy = Math.max(40, Math.abs(y2 - y1) * 0.45);
+                      d = `M ${x1} ${y1} C ${x1} ${y1 - dy}, ${x2} ${y2 + dy}, ${x2} ${y2}`;
+                    }
+
                     const isHighlighted =
                       selectedNodeId === edge.from || selectedNodeId === edge.to;
                     return (
@@ -397,10 +451,10 @@ export function ArchitectureCanvasModal({
                         fill="none"
                         stroke={
                           isHighlighted
-                            ? "rgba(96, 165, 250, 0.9)"
-                            : "rgba(148, 163, 184, 0.25)"
+                            ? "rgba(96, 165, 250, 0.92)"
+                            : "rgba(148, 163, 184, 0.28)"
                         }
-                        strokeWidth={isHighlighted ? 2.2 : 1.2}
+                        strokeWidth={isHighlighted ? 2.2 : 1.25}
                         markerEnd={
                           isHighlighted ? "url(#veloxArrowHot)" : "url(#veloxArrow)"
                         }
@@ -420,6 +474,7 @@ export function ArchitectureCanvasModal({
                         left: `${node.x}px`,
                         top: `${node.y}px`,
                         width: `${node.width}px`,
+                        height: `${node.height}px`,
                         borderColor: selected ? color : undefined,
                       }}
                       onClick={() => setSelectedNodeId(node.id)}

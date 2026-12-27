@@ -113,7 +113,22 @@ button:disabled {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 10px;
   padding: 8px 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.activity-bar::-webkit-scrollbar {
+  width: 3px;
+}
+
+.activity-bar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 3px;
 }
 
 .activity-group {
@@ -121,18 +136,70 @@ button:disabled {
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .activity-btn {
   position: relative;
   width: 36px;
   height: 36px;
+  flex-shrink: 0;
   border-radius: var(--ui-radius);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
   transition: background 0.12s, color 0.12s;
+}
+
+.activity-customize-popover {
+  position: fixed;
+  z-index: 60;
+  width: 244px;
+  max-height: 410px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(16px);
+  overflow: hidden;
+}
+
+.activity-customize-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.activity-customize-list {
+  padding: 6px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-customize-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.activity-customize-row:hover {
+  background: var(--bg-hover);
+}
+
+.activity-customize-row span {
+  flex: 1;
 }
 
 .activity-btn:hover {
@@ -6881,8 +6948,8 @@ button,
 
 .exp-canvas-stage {
   position: relative;
-  width: 4200px;
-  height: 4200px;
+  width: 6000px;
+  height: 4500px;
 }
 
 .exp-canvas-svg {

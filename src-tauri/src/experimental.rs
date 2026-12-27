@@ -683,14 +683,14 @@ pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectur
         });
     }
 
-    // Layered grid coordinates
-    let layer_order = ["frontend", "styles", "controllers", "services", "backend", "config", "docs", "other"];
+    // Layered multi-column grid coordinates for clean Obsidian & IDE canvas rendering
+    let layer_order = ["frontend", "controllers", "services", "backend", "styles", "config", "docs", "other"];
     let mut per_layer_indices: HashMap<String, Vec<usize>> = HashMap::new();
     for (idx, n) in nodes.iter().enumerate() {
         per_layer_indices.entry(n.layer.clone()).or_default().push(idx);
     }
 
-    let mut col_idx = 0i32;
+    let mut cursor_x = 0i32;
     let mut obsidian_nodes: Vec<Value> = Vec::new();
     let layer_color = |l: &str| match l {
         "frontend" => "4",
@@ -702,47 +702,71 @@ pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectur
         _ => "5",
     };
 
+    let node_w: i32 = 300;
+    let node_h: i32 = 136;
+    let cell_w: i32 = 345;
+    let cell_h: i32 = 178;
+    let pad_x: i32 = 30;
+    let pad_top: i32 = 64;
+    let pad_bottom: i32 = 30;
+
     for l in layer_order {
         if let Some(indices) = per_layer_indices.get(l) {
             if indices.is_empty() {
                 continue;
             }
-            let base_x = col_idx * 360;
+            let count = indices.len();
+            let sub_cols: usize = if count >= 10 {
+                3
+            } else if count >= 5 {
+                2
+            } else {
+                1
+            };
+            let rows = (count + sub_cols - 1) / sub_cols;
+            let group_w = pad_x * 2 + ((sub_cols as i32) - 1) * cell_w + node_w;
+            let group_h = pad_top + pad_bottom + ((rows as i32) - 1) * cell_h + node_h;
             let group_label = nodes[indices[0]].group_name.clone();
-            let group_h = (indices.len() as i32) * 155 + 70;
+
             obsidian_nodes.push(json!({
                 "id": format!("group_{l}"),
                 "type": "group",
-                "x": base_x - 24,
-                "y": -52,
-                "width": 328,
+                "x": cursor_x,
+                "y": 0,
+                "width": group_w,
                 "height": group_h,
                 "color": layer_color(l),
                 "label": group_label
             }));
 
-            for (row, &node_idx) in indices.iter().enumerate() {
-                let y = (row as i32) * 155;
-                nodes[node_idx].x = base_x;
-                nodes[node_idx].y = y;
+            for (pos, &node_idx) in indices.iter().enumerate() {
+                let col = (pos % sub_cols) as i32;
+                let row = (pos / sub_cols) as i32;
+                let nx = cursor_x + pad_x + col * cell_w;
+                let ny = pad_top + row * cell_h;
+                nodes[node_idx].x = nx;
+                nodes[node_idx].y = ny;
+                nodes[node_idx].width = node_w;
+                nodes[node_idx].height = node_h;
+
                 let n = &nodes[node_idx];
                 let syms_preview = if n.symbols.is_empty() {
                     String::from("—")
                 } else {
-                    n.symbols.join(", ")
+                    n.symbols.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
                 };
                 obsidian_nodes.push(json!({
                     "id": n.id,
                     "type": "text",
-                    "x": base_x,
-                    "y": y,
-                    "width": 280,
-                    "height": 124,
+                    "x": nx,
+                    "y": ny,
+                    "width": node_w,
+                    "height": node_h,
                     "color": layer_color(&n.layer),
-                    "text": format!("### {}\n`{}` · {} lines\n**Symbols:** {}", n.label, n.rel_path, n.lines, syms_preview)
+                    "text": format!("### {}\n`{}` ({} L)\n{}", n.label, n.rel_path, n.lines, syms_preview)
                 }));
             }
-            col_idx += 1;
+            cursor_x += group_w + 170;
         }
     }
 
@@ -765,14 +789,23 @@ pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectur
                 let dst_id = nodes[dst_idx].id.clone();
                 if src_id != dst_id && seen_edges.insert((src_id.clone(), dst_id.clone())) {
                     let edge_id = format!("e{}", edges.len() + 1);
-                    let short_lbl = imp.rsplit(['/', '.']).next().unwrap_or(&imp).to_string();
+                    let src_n = &nodes[src_idx];
+                    let dst_n = &nodes[dst_idx];
+                    let (from_side, to_side) = if dst_n.x > src_n.x + src_n.width / 2 {
+                        ("right", "left")
+                    } else if dst_n.x + dst_n.width / 2 < src_n.x {
+                        ("left", "right")
+                    } else if dst_n.y >= src_n.y {
+                        ("bottom", "top")
+                    } else {
+                        ("top", "bottom")
+                    };
                     obsidian_edges.push(json!({
                         "id": edge_id,
                         "fromNode": src_id,
-                        "fromSide": "right",
+                        "fromSide": from_side,
                         "toNode": dst_id,
-                        "toSide": "left",
-                        "label": short_lbl
+                        "toSide": to_side
                     }));
                     edges.push(ArchEdge {
                         id: edge_id,
