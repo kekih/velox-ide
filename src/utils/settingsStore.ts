@@ -116,6 +116,14 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
     scopeUpdater: true,
   },
   autoCheckUpdates: true,
+  experimental: {
+    enabled: true,
+    autoSwitchMode: true,
+    showExplorerApiPresets: true,
+    enableArchitectureCanvas: true,
+    enableAlternatives: true,
+    enableRuntimeTwin: true,
+  },
 };
 
 export function mergeSettings(
@@ -132,6 +140,10 @@ export function mergeSettings(
     proxy: {
       ...DEFAULT_SETTINGS.proxy,
       ...(partial.proxy ?? {}),
+    },
+    experimental: {
+      ...DEFAULT_SETTINGS.experimental,
+      ...(partial.experimental ?? {}),
     },
     mcpServers: Array.isArray(partial.mcpServers)
       ? partial.mcpServers

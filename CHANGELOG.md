@@ -4,6 +4,36 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)
+- **🧪 Цифровая модель проекта & Холст архитектуры для Obsidian ([experimental.rs](src-tauri/src/experimental.rs), [ArchitectureCanvasModal.tsx](src/components/ArchitectureCanvasModal.tsx)):**
+  - Автоматический сканер зависимостей, символов и слоёв (`Frontend`, `Services`, `Backend`, `Controllers`, `Styles`, `Config`) с интерактивным Canvas внутри IDE (масштаб, панорамирование, инспектор связей, переход к коду).
+  - Экспорт готового **`.canvas`** файла напрямую для **Obsidian** (в выбранный Vault или `.velox/architecture.canvas`) и Markdown-отчёта.
+- **🧪 Пресеты API в контекстном меню проводника ([ApiPresetsModal.tsx](src/components/ApiPresetsModal.tsx), [ContextMenu.tsx](src/components/ContextMenu.tsx)):**
+  - По правому клику в пустом месте проводника (или на папке) добавлен пункт **«Пресеты API (Эксперимент)»**.
+  - Готовые многофайловые шаблоны: **Google OAuth 2.0 авторизация**, **Страница входа/регистрации (HTML + CSS + JS)**, **TypeScript REST + JWT Auth**, **Python FastAPI Backend** и **Telegram Bot** — с предпросмотром и созданием в один клик.
+- **🧪 Автоматическое переключение режимов IDE под проект ([experimental.rs](src-tauri/src/experimental.rs), [App.tsx](src/App.tsx)):**
+  - При открытии папки в workspace IDE определяет стек (`Minecraft Plugin/Mod/Proxy / Maven / Gradle` → **IDEA Java**, `Python` → **PyCharm**, `AndroidManifest / Android Gradle` → **Android Studio**, `Web / Rust` → **Обычный**) и автоматически переключает режим.
+- **🧪 Альтернативные варианты реализации скрипта или проекта ([AlternativesModal.tsx](src/components/AlternativesModal.tsx)):**
+  - Генерация 3 разных вариантов реализации для текущего файла или архитектуры всего проекта (Clean/Simple, Async/Performance, Modular/Enterprise) как локально, так и через подключённый ИИ — с применением в редактор или сохранением в новый файл.
+- **🧪 Живая цифровая модель работающего приложения / Runtime Twin ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx)):**
+  - Встроенный локальный HTTP-коллектор трассировки (`127.0.0.1:<port>/velox-trace`) + сканер dev-процессов ПК: отображает активные модули, потоки данных, выполняющиеся запросы в реальном времени, задержки (bottlenecks / hotspots) и симуляцию нагрузки.
+- **Настройки «Эксперименты (PC)» ([SettingsView.tsx](src/components/SettingsView.tsx)):**
+  - Все новые инструменты отмечены бейджем **EXPERIMENTAL · PC ONLY**, доступны исключительно на ПК-версии и могут включаться/отключаться по отдельности.
+
+### 🇬🇧 English (Desktop PC Only · Experimental Features)
+- **🧪 Project Digital Model & Obsidian Canvas Export ([experimental.rs](src-tauri/src/experimental.rs), [ArchitectureCanvasModal.tsx](src/components/ArchitectureCanvasModal.tsx)):**
+  - Scans workspace files, symbols, and import dependencies into an interactive pan/zoom architecture canvas inside Velox IDE, with one-click export to **Obsidian `.canvas`** and Markdown.
+- **🧪 Explorer Context-Menu API Presets ([ApiPresetsModal.tsx](src/components/ApiPresetsModal.tsx), [ContextMenu.tsx](src/components/ContextMenu.tsx)):**
+  - Right-clicking empty space in Explorer adds **API Presets (Experimental)** with multi-file generators for **Google OAuth 2.0**, **Modern HTML+CSS+JS Login/Register UI**, **TypeScript JWT REST**, **Python FastAPI**, and **Telegram Bot**.
+- **🧪 Auto Workspace Mode Detection ([experimental.rs](src-tauri/src/experimental.rs), [App.tsx](src/App.tsx)):**
+  - Automatically switches IDE mode when opening a project (`Minecraft/Java` → **IDEA**, `Python` → **PyCharm**, `Android` → **Android Studio**, `Web/Rust` → **Standard**).
+- **🧪 Multiple Script & Architecture Alternatives ([AlternativesModal.tsx](src/components/AlternativesModal.tsx)):**
+  - Generates and compares 3 implementation alternatives (Clean, Performance/Async, Modular) for the active file or entire workspace via AI or built-in patterns.
+- **🧪 Live Application Digital Twin / Runtime Map ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx)):**
+  - Embedded local HTTP trace collector + PC runtime process monitor showing live active modules, animated data flow, real-time requests, and latency hotspots.
+
 ## [0.7.1] - 2026-12-26
 
 ### 🇷🇺 Русский (ПК Windows/Linux и Android 15+)

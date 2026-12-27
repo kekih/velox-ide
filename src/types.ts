@@ -494,6 +494,107 @@ export interface VeloxSettings {
   mcpServers: McpServerConfig[];
   proxy: ProxySettings;
   autoCheckUpdates: boolean;
+  experimental: ExperimentalSettings;
+}
+
+export interface ExperimentalSettings {
+  enabled: boolean;
+  autoSwitchMode: boolean;
+  showExplorerApiPresets: boolean;
+  enableArchitectureCanvas: boolean;
+  enableAlternatives: boolean;
+  enableRuntimeTwin: boolean;
+}
+
+export interface DetectedWorkspaceMode {
+  mode: IdeMode;
+  confidence: number;
+  reasonRu: string;
+  reasonEn: string;
+  detectedStack: string[];
+}
+
+export interface ArchNode {
+  id: string;
+  label: string;
+  relPath: string;
+  absPath: string;
+  ext: string;
+  layer: string;
+  groupName: string;
+  lines: number;
+  sizeBytes: number;
+  symbols: string[];
+  importsRaw: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ArchEdge {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+}
+
+export interface ProjectArchitectureGraph {
+  workspaceName: string;
+  rootPath: string;
+  totalFiles: number;
+  totalEdges: number;
+  totalLines: number;
+  layers: Record<string, number>;
+  languages: Record<string, number>;
+  nodes: ArchNode[];
+  edges: ArchEdge[];
+  obsidianCanvasJson: string;
+  markdownSummary: string;
+}
+
+export interface RuntimeTraceSpan {
+  id: string;
+  sourceModule: string;
+  targetModule: string;
+  kind: string;
+  method: string;
+  routeOrOp: string;
+  status: number;
+  latencyMs: number;
+  payloadBytes: number;
+  error?: string | null;
+  timestampMs: number;
+}
+
+export interface RuntimeProcessInfo {
+  pid: number;
+  name: string;
+  cpuOrMem: string;
+  commandLine: string;
+  ports: number[];
+}
+
+export interface RuntimeModuleStats {
+  moduleId: string;
+  label: string;
+  active: boolean;
+  requests: number;
+  errors: number;
+  avgLatencyMs: number;
+  maxLatencyMs: number;
+  hotspot: boolean;
+  lastOp: string;
+}
+
+export interface RuntimeTwinSnapshot {
+  collectorRunning: boolean;
+  collectorUrl: string | null;
+  port: number | null;
+  processes: RuntimeProcessInfo[];
+  modules: RuntimeModuleStats[];
+  recentSpans: RuntimeTraceSpan[];
+  activeEdgeKeys: string[];
 }
 
 export interface LspDiagnosticItem {

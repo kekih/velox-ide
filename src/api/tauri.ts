@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { invokeCmd as invoke, isVeloxWebClient } from "./bridge";
 import type {
   AndroidProjectInfo,
@@ -6,6 +6,7 @@ import type {
   CollabMemberAclOverride,
   CollabPresencePayload,
   CollabSnapshot,
+  DetectedWorkspaceMode,
   ExtensionRecord,
   FileEntry,
   GitDiffResult,
@@ -24,10 +25,12 @@ import type {
   LspServerInfo,
   McpServerSnapshot,
   MinecraftPluginOptions,
+  ProjectArchitectureGraph,
   ProxySettings,
   ProxyTestResult,
   PythonProjectInfo,
   QuickFileItem,
+  RuntimeTwinSnapshot,
   SearchMatch,
   UpdateCheckResult,
   WebServerStatus,
@@ -123,6 +126,23 @@ export async function pickJarFile(): Promise<string | null> {
     return selected.replace(/\\/g, "/");
   }
   return null;
+}
+
+export async function pickSaveFile(
+  defaultPath: string,
+  title: string,
+  filterName: string,
+  extensions: string[]
+): Promise<string | null> {
+  if (isVeloxWebClient()) {
+    return null;
+  }
+  const selected = await save({
+    defaultPath,
+    title,
+    filters: [{ name: filterName, extensions }],
+  });
+  return typeof selected === "string" ? selected.replace(/\\/g, "/") : null;
 }
 
 export async function pickBackgroundImageFile(): Promise<string | null> {
@@ -745,5 +765,26 @@ export const kbApi = {
       scope: args.scope ?? null,
       category: args.category ?? null,
       tags: args.tags ?? null,
+    }),
+};
+
+export const experimentalApi = {
+  detectWorkspaceMode: (rootPath: string) =>
+    invoke<DetectedWorkspaceMode>("exp_detect_workspace_mode", { rootPath }),
+  analyzeProjectGraph: (rootPath: string) =>
+    invoke<ProjectArchitectureGraph>("exp_analyze_project_graph", { rootPath }),
+  exportObsidianCanvas: (rootPath: string, targetPath?: string | null) =>
+    invoke<string>("exp_export_obsidian_canvas", {
+      rootPath,
+      targetPath: targetPath ?? null,
+    }),
+  runtimeStart: () => invoke<number>("exp_runtime_start"),
+  runtimeStop: () => invoke<void>("exp_runtime_stop"),
+  runtimeClear: () => invoke<void>("exp_runtime_clear"),
+  runtimeEmitDemo: (modules?: string[]) =>
+    invoke<number>("exp_runtime_emit_demo", { modules: modules ?? null }),
+  runtimePoll: (rootPath?: string | null) =>
+    invoke<RuntimeTwinSnapshot>("exp_runtime_poll", {
+      rootPath: rootPath ?? null,
     }),
 };

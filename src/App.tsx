@@ -29,9 +29,10 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { androidApi, collabApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
+import { androidApi, collabApi, experimentalApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
+import { AlternativesModal } from "./components/AlternativesModal";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
 import { AndroidLayoutPreview } from "./components/AndroidLayoutPreview";
 import {
@@ -40,6 +41,8 @@ import {
   NewAndroidProjectModal,
 } from "./components/AndroidModals";
 import { AndroidStudioToolbar } from "./components/AndroidStudioToolbar";
+import { ApiPresetsModal } from "./components/ApiPresetsModal";
+import { ArchitectureCanvasModal } from "./components/ArchitectureCanvasModal";
 import { BuiltInBrowser } from "./components/BuiltInBrowser";
 import { CodeEditor } from "./components/CodeEditor";
 import { CollabPanel } from "./components/CollabPanel";
@@ -80,6 +83,7 @@ import {
 import { PyCharmToolbar } from "./components/PyCharmToolbar";
 import { PythonEnvPanel } from "./components/PythonEnvPanel";
 import { QuickOpenModal } from "./components/QuickOpenModal";
+import { RuntimeMapModal } from "./components/RuntimeMapModal";
 import { SearchPanel } from "./components/SearchPanel";
 import { SettingsView } from "./components/SettingsView";
 import { StatusBar } from "./components/StatusBar";
@@ -234,6 +238,12 @@ export function App() {
   const [jarDecompileSupported, setJarDecompileSupported] = useState(false);
   const [jarDecompileOpen, setJarDecompileOpen] = useState(false);
   const [jarDecompilePath, setJarDecompilePath] = useState<string | null>(null);
+  const [archCanvasOpen, setArchCanvasOpen] = useState(false);
+  const [apiPresetsOpen, setApiPresetsOpen] = useState(false);
+  const [apiPresetsTargetDir, setApiPresetsTargetDir] = useState<string | null>(null);
+  const [alternativesOpen, setAlternativesOpen] = useState(false);
+  const [runtimeMapOpen, setRuntimeMapOpen] = useState(false);
+  const autoSwitchedForWsRef = useRef<string | null>(null);
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTargetInfo | null>(null);
   const [externalDragHover, setExternalDragHover] = useState(false);
   const [installedExtensions, setInstalledExtensions] = useState<ExtensionRecord[]>([]);
@@ -1262,6 +1272,57 @@ export function App() {
     void refreshGit();
     void refreshWorkspaceIndex();
   }, [workspacePath, refreshGit, refreshWorkspaceIndex]);
+
+  // Experimental (PC Only): Auto-switch IDE mode based on detected workspace project type
+  useEffect(() => {
+    if (isMobileLayout || isAndroidNative) return;
+    if (!workspacePath) return;
+    if (!settings.experimental?.enabled || !settings.experimental?.autoSwitchMode) return;
+    if (autoSwitchedForWsRef.current === workspacePath) return;
+    autoSwitchedForWsRef.current = workspacePath;
+
+    let cancelled = false;
+    void experimentalApi
+      .detectWorkspaceMode(workspacePath)
+      .then((detected) => {
+        if (cancelled) return;
+        const targetMode = detected.mode;
+        if (
+          (targetMode === "idea" ||
+            targetMode === "pycharm" ||
+            targetMode === "android" ||
+            targetMode === "standard") &&
+          targetMode !== settings.ideMode
+        ) {
+          updateSettings({ ...settings, ideMode: targetMode });
+          const modeTitle =
+            targetMode === "idea"
+              ? "IDEA Java"
+              : targetMode === "pycharm"
+              ? "PyCharm"
+              : targetMode === "android"
+              ? "Android Studio"
+              : settings.language === "ru"
+              ? "Обычный"
+              : "Standard";
+          const reason =
+            settings.language === "ru" ? detected.reasonRu : detected.reasonEn;
+          notify(`🧪 Авто-режим: ${modeTitle} — ${reason}`);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    workspacePath,
+    isMobileLayout,
+    isAndroidNative,
+    settings,
+    updateSettings,
+    notify,
+  ]);
 
   const openSystemFolderPicker = useCallback(async () => {
     try {
@@ -3126,6 +3187,20 @@ export function App() {
       androidMode={settings.ideMode === "android"}
       aiRunning={aiRunning}
       language={settings.language}
+      experimentalDesktop={
+        !isMobileLayout && !isAndroidNative && settings.experimental?.enabled
+          ? {
+              canvas: settings.experimental.enableArchitectureCanvas,
+              alternatives: settings.experimental.enableAlternatives,
+              runtime: settings.experimental.enableRuntimeTwin,
+            }
+          : undefined
+      }
+      onOpenExperimental={(tool) => {
+        if (tool === "canvas") setArchCanvasOpen(true);
+        else if (tool === "alternatives") setAlternativesOpen(true);
+        else if (tool === "runtime") setRuntimeMapOpen(true);
+      }}
       onSelectView={(view) => {
         if (view === "collab") setUnreadCollabChat(0);
         handleSelectSidebar(view);
@@ -3770,6 +3845,7 @@ export function App() {
         setContextMenuTarget({
           x: e.clientX,
           y: e.clientY,
+          inExplorer: Boolean(el?.closest(".tree-scroll, .sidebar-pane")),
           treePath: treeRow?.getAttribute("data-ctx-path") || undefined,
           treeIsDir: treeRow?.getAttribute("data-ctx-isdir") === "1",
           treeName: treeRow?.getAttribute("data-ctx-name") || undefined,
@@ -4633,6 +4709,15 @@ export function App() {
                     setRefreshToken((t) => t + 1);
                   }}
                   onWorkspaceChanged={handleWorkspaceChanged}
+                  isDesktop={!isMobileLayout && !isAndroidNative}
+                  onOpenExperimental={(tool) => {
+                    if (tool === "canvas") setArchCanvasOpen(true);
+                    else if (tool === "presets") {
+                      setApiPresetsTargetDir(workspacePath);
+                      setApiPresetsOpen(true);
+                    } else if (tool === "alternatives") setAlternativesOpen(true);
+                    else if (tool === "runtime") setRuntimeMapOpen(true);
+                  }}
                   onOpenFile={(p) => void openFileTab(p)}
                   onOpenLinuxTerminal={() => {
                     const existing = terminalTabs.find(
@@ -5113,6 +5198,17 @@ export function App() {
         activeIsPython={activeIsPython}
         activeIsAndroidCode={activeIsAndroidCode}
         jarDecompileSupported={jarDecompileSupported && !isAndroidNative}
+        experimentalEnabled={
+          !isMobileLayout && !isAndroidNative && Boolean(settings.experimental?.enabled)
+        }
+        showApiPresets={Boolean(settings.experimental?.showExplorerApiPresets)}
+        onOpenApiPresets={(dir) => {
+          setApiPresetsTargetDir(dir);
+          setApiPresetsOpen(true);
+        }}
+        onOpenArchitectureCanvas={() => setArchCanvasOpen(true)}
+        onOpenAlternatives={() => setAlternativesOpen(true)}
+        onOpenRuntimeMap={() => setRuntimeMapOpen(true)}
         onClose={() => setContextMenuTarget(null)}
         onOpenFile={(p) => void openFileTab(p)}
         onPreviewFile={(p) => void previewFileTab(p)}
@@ -5182,6 +5278,61 @@ export function App() {
         onZoomChange={changeZoom}
         onNotify={notify}
       />
+
+      {!isMobileLayout && !isAndroidNative && (
+        <>
+          <ArchitectureCanvasModal
+            open={archCanvasOpen}
+            workspacePath={workspacePath}
+            language={settings.language}
+            onClose={() => setArchCanvasOpen(false)}
+            onOpenFile={(p) => void openFileTab(p)}
+            onNotify={notify}
+          />
+          <ApiPresetsModal
+            open={apiPresetsOpen}
+            targetDir={apiPresetsTargetDir}
+            workspacePath={workspacePath}
+            language={settings.language}
+            onClose={() => setApiPresetsOpen(false)}
+            onCreatedFiles={(primaryPath) => {
+              handleWorkspaceChanged();
+              if (primaryPath) void openFileTab(primaryPath);
+            }}
+            onNotify={notify}
+          />
+          <AlternativesModal
+            open={alternativesOpen}
+            workspacePath={workspacePath}
+            activeTab={activeTab}
+            settings={settings}
+            onClose={() => setAlternativesOpen(false)}
+            onApplyToActiveFile={(nextCode) => {
+              if (!activeTab || activeTab.kind !== "file") return;
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === activeTab.id
+                    ? { ...t, content: nextCode, dirty: nextCode !== t.savedContent }
+                    : t
+                )
+              );
+            }}
+            onOpenNewFile={(p) => {
+              handleWorkspaceChanged();
+              void openFileTab(p);
+            }}
+            onNotify={notify}
+          />
+          <RuntimeMapModal
+            open={runtimeMapOpen}
+            workspacePath={workspacePath}
+            language={settings.language}
+            onClose={() => setRuntimeMapOpen(false)}
+            onOpenFile={(p) => void openFileTab(p)}
+            onNotify={notify}
+          />
+        </>
+      )}
 
       {externalDragHover && (
         <div className="external-drop-overlay">

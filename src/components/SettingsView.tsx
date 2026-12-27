@@ -3,12 +3,14 @@ import {
   Cpu,
   Download,
   FileJson,
+  FlaskConical,
   FolderTree,
   GitBranch,
   Globe,
   HardDrive,
   Image,
   Layout,
+  Network,
   Paintbrush,
   Palette,
   RefreshCw,
@@ -19,6 +21,7 @@ import {
   Sparkles,
   Terminal,
   Type,
+  Wand2,
 } from "lucide-react";
 import { linuxApi, lspApi, pickBackgroundImageFile, proxyApi, settingsApi, webServerApi } from "../api/tauri";
 import { isTauriRuntime } from "../api/bridge";
@@ -67,6 +70,8 @@ interface SettingsViewProps {
   onOpenFile?: (path: string) => void;
   onOpenLinuxTerminal?: () => void;
   onWorkspaceChanged?: () => void;
+  isDesktop?: boolean;
+  onOpenExperimental?: (tool: "canvas" | "presets" | "alternatives" | "runtime") => void;
   onNotify: (msg: string) => void;
 }
 
@@ -83,6 +88,7 @@ type SettingsCategory =
   | "veloxweb"
   | "linux"
   | "lsp"
+  | "experimental"
   | "updates"
   | "json";
 
@@ -172,6 +178,8 @@ export function SettingsView({
   onOpenFile,
   onOpenLinuxTerminal,
   onWorkspaceChanged,
+  isDesktop = true,
+  onOpenExperimental,
   onNotify,
 }: SettingsViewProps) {
   const [category, setCategory] = useState<SettingsCategory>("appearance");
@@ -334,6 +342,18 @@ export function SettingsView({
       : []),
     ...(linuxSupported
       ? [{ id: "linux" as const, label: s.catLinux, icon: <HardDrive size={15} /> }]
+      : []),
+    ...(isDesktop
+      ? [
+          {
+            id: "experimental" as const,
+            label:
+              settings.language === "ru"
+                ? "Эксперименты (PC)"
+                : "Experimental (PC)",
+            icon: <FlaskConical size={15} color="#a855f7" />,
+          },
+        ]
       : []),
     { id: "lsp", label: s.catLsp, icon: <Cpu size={15} /> },
     { id: "updates", label: s.catUpdates, icon: <Download size={15} /> },
@@ -2124,6 +2144,194 @@ export function SettingsView({
                       </div>
                     ))
                   )}
+                </div>
+              </section>
+            )}
+
+          {isDesktop &&
+            (q || category === "experimental") &&
+            matchesFilter("experiment", "canvas", "obsidian", "preset", "runtime", "auto", "экспер", "холст", "пресет") && (
+              <section className="settings-section">
+                <div className="settings-section-head">
+                  <h3>
+                    <FlaskConical size={15} color="#a855f7" style={{ verticalAlign: "-2px", marginRight: 6 }} />
+                    Экспериментальные функции (только для ПК)
+                  </h3>
+                  <span className="exp-badge">EXPERIMENTAL · PC ONLY</span>
+                </div>
+
+                <div className="setting-desc" style={{ marginBottom: 12 }}>
+                  Новые экспериментальные инструменты архитектуры, пресетов и анализа из вашего Obsidian-списка. Работают исключительно на ПК-версии (Windows / Linux).
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Включить экспериментальные функции (Lab)</div>
+                    <div className="setting-desc">
+                      Активирует панель Lab на боковой панели ПК, пункты контекстного меню и авто-режим.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.experimental?.enabled ?? true}
+                    onChange={(e) =>
+                      patch("experimental", {
+                        ...settings.experimental,
+                        enabled: e.target.checked,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      Автоматическое переключение режима IDE под проект
+                    </div>
+                    <div className="setting-desc">
+                      При открытии папки определяет стек (Minecraft/Maven/Gradle → IDEA, Python → PyCharm, Android → Android Studio) и переключает режим.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.experimental?.autoSwitchMode ?? true}
+                    onChange={(e) =>
+                      patch("experimental", {
+                        ...settings.experimental,
+                        autoSwitchMode: e.target.checked,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      Пресеты API в контекстном меню проводника
+                    </div>
+                    <div className="setting-desc">
+                      Добавляет кнопку «Пресеты API (Эксперимент)» при клике ПКМ в пустом месте проводника (Google OAuth, HTML+CSS вход, JWT, FastAPI, Telegram Bot).
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    {onOpenExperimental && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => onOpenExperimental("presets")}
+                      >
+                        Открыть пресеты
+                      </button>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={settings.experimental?.showExplorerApiPresets ?? true}
+                      onChange={(e) =>
+                        patch("experimental", {
+                          ...settings.experimental,
+                          showExplorerApiPresets: e.target.checked,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      Цифровая модель проекта &amp; экспорт в Obsidian (.canvas)
+                    </div>
+                    <div className="setting-desc">
+                      Строит интерактивный граф файлов, символов и связей зависимостей с экспортом в формат .canvas для Obsidian.
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    {onOpenExperimental && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => onOpenExperimental("canvas")}
+                      >
+                        <Network size={13} />
+                        <span>Открыть Canvas</span>
+                      </button>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={settings.experimental?.enableArchitectureCanvas ?? true}
+                      onChange={(e) =>
+                        patch("experimental", {
+                          ...settings.experimental,
+                          enableArchitectureCanvas: e.target.checked,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      Альтернативные варианты реализации скрипта / проекта
+                    </div>
+                    <div className="setting-desc">
+                      Показывает 3 альтернативы архитектуры или рефакторинга (Clean, Async/Performance, Modular) с применением в один клик.
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    {onOpenExperimental && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => onOpenExperimental("alternatives")}
+                      >
+                        <Wand2 size={13} />
+                        <span>Открыть варианты</span>
+                      </button>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={settings.experimental?.enableAlternatives ?? true}
+                      onChange={(e) =>
+                        patch("experimental", {
+                          ...settings.experimental,
+                          enableAlternatives: e.target.checked,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      Живая карта работающего приложения (Runtime Twin)
+                    </div>
+                    <div className="setting-desc">
+                      Интерактивная карта активных модулей, процессов ПК, потоков данных, запросов и задержек (hotspots).
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    {onOpenExperimental && (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() => onOpenExperimental("runtime")}
+                      >
+                        Открыть Runtime Map
+                      </button>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={settings.experimental?.enableRuntimeTwin ?? true}
+                      onChange={(e) =>
+                        patch("experimental", {
+                          ...settings.experimental,
+                          enableRuntimeTwin: e.target.checked,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               </section>
             )}

@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   BookOpen,
   Braces,
@@ -6,6 +7,7 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  Network,
   Package,
   Plug,
   Search,
@@ -14,6 +16,7 @@ import {
   Sparkles,
   Terminal,
   Users,
+  Wand2,
 } from "lucide-react";
 import type { SidebarView, UiLanguage } from "../types";
 import { getStrings } from "../utils/i18n";
@@ -35,6 +38,12 @@ interface ActivityBarProps {
   androidMode: boolean;
   aiRunning?: boolean;
   language: UiLanguage;
+  experimentalDesktop?: {
+    canvas?: boolean;
+    alternatives?: boolean;
+    runtime?: boolean;
+  };
+  onOpenExperimental?: (tool: "canvas" | "alternatives" | "runtime") => void;
   onSelectView: (view: SidebarView) => void;
   onToggleTerminal: () => void;
   onOpenBrowser: () => void;
@@ -60,6 +69,8 @@ export function ActivityBar({
   androidMode,
   aiRunning,
   language,
+  experimentalDesktop,
+  onOpenExperimental,
   onSelectView,
   onToggleTerminal,
   onOpenBrowser,
@@ -182,6 +193,46 @@ export function ActivityBar({
       </div>
 
       <div className="activity-group">
+        {experimentalDesktop?.canvas && onOpenExperimental && (
+          <button
+            className="activity-btn"
+            onClick={() => onOpenExperimental("canvas")}
+            title={
+              language === "ru"
+                ? "🧪 Цифровая модель проекта (Obsidian Canvas · Эксперимент)"
+                : "🧪 Project Digital Model & Canvas (Experimental)"
+            }
+          >
+            <Network size={19} strokeWidth={1.75} color="#a855f7" />
+          </button>
+        )}
+        {experimentalDesktop?.alternatives && onOpenExperimental && (
+          <button
+            className="activity-btn"
+            onClick={() => onOpenExperimental("alternatives")}
+            title={
+              language === "ru"
+                ? "🧪 Альтернативные варианты реализации (Эксперимент)"
+                : "🧪 Alternative Implementations (Experimental)"
+            }
+          >
+            <Wand2 size={19} strokeWidth={1.75} color="#a855f7" />
+          </button>
+        )}
+        {experimentalDesktop?.runtime && onOpenExperimental && (
+          <button
+            className="activity-btn"
+            onClick={() => onOpenExperimental("runtime")}
+            title={
+              language === "ru"
+                ? "🧪 Карта работающего приложения (Runtime Twin · Эксперимент)"
+                : "🧪 Live Application Runtime Map (Experimental)"
+            }
+          >
+            <Activity size={19} strokeWidth={1.75} color="#38bdf8" />
+          </button>
+        )}
+
         <button
           className={`activity-btn ${browserActive ? "active" : ""}`}
           onClick={onOpenBrowser}

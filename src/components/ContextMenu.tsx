@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Activity,
   Clipboard,
   Code2,
   Copy,
@@ -7,9 +8,11 @@ import {
   FileArchive,
   FilePlus,
   FilePlus2,
+  FlaskConical,
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Network,
   Pencil,
   RefreshCw,
   Scissors,
@@ -26,6 +29,7 @@ import type { IdeMode, UiLanguage } from "../types";
 export interface ContextMenuTargetInfo {
   x: number;
   y: number;
+  inExplorer?: boolean;
   treePath?: string;
   treeIsDir?: boolean;
   treeName?: string;
@@ -43,6 +47,12 @@ interface ContextMenuProps {
   activeIsPython: boolean;
   activeIsAndroidCode: boolean;
   jarDecompileSupported: boolean;
+  experimentalEnabled?: boolean;
+  showApiPresets?: boolean;
+  onOpenApiPresets?: (targetDir: string | null) => void;
+  onOpenArchitectureCanvas?: () => void;
+  onOpenAlternatives?: () => void;
+  onOpenRuntimeMap?: () => void;
   onClose: () => void;
   onOpenFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
@@ -76,6 +86,12 @@ export function ContextMenu({
   activeIsPython,
   activeIsAndroidCode,
   jarDecompileSupported,
+  experimentalEnabled = false,
+  showApiPresets = false,
+  onOpenApiPresets,
+  onOpenArchitectureCanvas,
+  onOpenAlternatives,
+  onOpenRuntimeMap,
   onClose,
   onOpenFile,
   onPreviewFile,
@@ -348,6 +364,72 @@ export function ContextMenu({
             <FolderPlus size={13} color="var(--accent)" />
             <span>{isRu ? "Создать папку" : "New Folder"}</span>
           </button>
+          {experimentalEnabled &&
+            showApiPresets &&
+            (target.inExplorer || !hasTreeItem || target.treeIsDir) &&
+            onOpenApiPresets && (
+              <button
+                className="velox-ctx-item"
+                onClick={() => {
+                  const dir = target.treeIsDir ? target.treePath! : workspacePath;
+                  onOpenApiPresets(dir);
+                  onClose();
+                }}
+              >
+                <FlaskConical size={13} color="#a855f7" />
+                <span>
+                  {isRu ? "Пресеты API (Эксперимент)" : "API Presets (Experimental)"}
+                </span>
+              </button>
+            )}
+        </>
+      )}
+
+      {experimentalEnabled && workspacePath && (
+        <>
+          <div className="velox-ctx-sep" />
+          {onOpenArchitectureCanvas && (
+            <button
+              className="velox-ctx-item"
+              onClick={() => {
+                onOpenArchitectureCanvas();
+                onClose();
+              }}
+            >
+              <Network size={13} color="#a855f7" />
+              <span>
+                {isRu ? "🧪 Цифровая модель (Canvas)" : "🧪 Project Architecture Canvas"}
+              </span>
+            </button>
+          )}
+          {onOpenAlternatives && (
+            <button
+              className="velox-ctx-item"
+              onClick={() => {
+                onOpenAlternatives();
+                onClose();
+              }}
+            >
+              <Wand2 size={13} color="#a855f7" />
+              <span>
+                {isRu ? "🧪 Альтернативные варианты" : "🧪 Alternative Implementations"}
+              </span>
+            </button>
+          )}
+          {onOpenRuntimeMap && (
+            <button
+              className="velox-ctx-item"
+              onClick={() => {
+                onOpenRuntimeMap();
+                onClose();
+              }}
+            >
+              <Activity size={13} color="#38bdf8" />
+              <span>
+                {isRu ? "🧪 Карта работы приложения" : "🧪 Live Runtime Twin"}
+              </span>
+            </button>
+          )}
         </>
       )}
 

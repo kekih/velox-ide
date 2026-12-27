@@ -1,6 +1,7 @@
 mod ai;
 mod android;
 mod collab;
+mod experimental;
 mod extensions;
 mod fs_ops;
 mod git;
@@ -20,6 +21,7 @@ mod web_server;
 use ai::AiState;
 use android::AndroidRunState;
 use collab::CollabState;
+use experimental::ExperimentalRuntimeState;
 use github::GithubState;
 use java::JavaRunState;
 use linux::LinuxState;
@@ -58,6 +60,7 @@ pub fn run() {
         .manage(GithubState::new())
         .manage(WebServerState::new())
         .manage(LinuxState::new())
+        .manage(ExperimentalRuntimeState::new())
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_directory,
             fs_ops::read_file_content,
@@ -183,6 +186,14 @@ pub fn run() {
             knowledge::kb_delete,
             knowledge::kb_search,
             knowledge::kb_import_file,
+            experimental::exp_detect_workspace_mode,
+            experimental::exp_analyze_project_graph,
+            experimental::exp_export_obsidian_canvas,
+            experimental::exp_runtime_start,
+            experimental::exp_runtime_stop,
+            experimental::exp_runtime_clear,
+            experimental::exp_runtime_emit_demo,
+            experimental::exp_runtime_poll,
             webview_set_zoom,
         ])
         .run(tauri::generate_context!())
