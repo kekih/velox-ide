@@ -6937,6 +6937,8 @@ button,
   position: relative;
   overflow: hidden;
   cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
   background-color: var(--bg-root);
   background-image: radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
   background-size: 22px 22px;
@@ -6966,6 +6968,8 @@ button,
   border: 1.5px solid var(--border-strong);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: transform 0.12s ease, border-color 0.15s ease;
 }
 
@@ -7237,6 +7241,8 @@ button,
   background-size: 20px 20px;
   overflow-y: auto;
   max-height: 48%;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .exp-runtime-node {
@@ -7248,6 +7254,8 @@ button,
   border: 1px solid var(--border-strong);
   background: var(--bg-panel);
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .exp-runtime-node.is-active {

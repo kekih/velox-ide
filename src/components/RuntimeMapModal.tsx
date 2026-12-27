@@ -35,7 +35,9 @@ export function RuntimeMapModal({
   const [arch, setArch] = useState<ProjectArchitectureGraph | null>(null);
   const [selectedMod, setSelectedMod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [monitoringActive, setMonitoringActive] = useState(true);
+  const [monitoringActive, setMonitoringActive] = useState<boolean>(
+    () => localStorage.getItem("velox.runtimeMonitorAutoStart") === "1"
+  );
   const epochRef = useRef(0);
 
   const pollNow = useCallback(async () => {
@@ -55,7 +57,6 @@ export function RuntimeMapModal({
       void experimentalApi.runtimeStop().catch(() => {});
       return;
     }
-    setMonitoringActive(true);
     if (workspacePath) {
       void experimentalApi.analyzeProjectGraph(workspacePath).then(setArch).catch(() => {});
     }
@@ -82,6 +83,7 @@ export function RuntimeMapModal({
 
   const handleStopCollector = async () => {
     epochRef.current += 1;
+    localStorage.setItem("velox.runtimeMonitorAutoStart", "0");
     setMonitoringActive(false);
     setSnapshot((prev) =>
       prev
@@ -116,6 +118,7 @@ export function RuntimeMapModal({
 
   const handleStartCollector = async () => {
     epochRef.current += 1;
+    localStorage.setItem("velox.runtimeMonitorAutoStart", "1");
     setMonitoringActive(true);
     try {
       await experimentalApi.runtimeStart();

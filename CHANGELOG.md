@@ -4,6 +4,20 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)
+- **🧪 Запрещено случайное выделение текста на холсте и Runtime-карте ([styles.css](src/styles.css)):**
+  - Карточки узлов и полотно (`.exp-canvas-viewport`, `.exp-canvas-node`, `.exp-runtime-node`) теперь не выделяют текст при кликах, двойном клике и перетаскивании.
+- **🧪 Состояние остановки Runtime Map сохраняется после закрытия ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx)):**
+  - Если остановить мониторинг кнопкой **«Стоп»**, при закрытии и повторном открытии окна коллектор больше не запускается автоматически сам — ждёт явного нажатия **«Старт»**.
+
+### 🇬🇧 English (Desktop PC Only · Experimental Features)
+- **🧪 Prevent Accidental Text Selection on Architecture & Runtime Canvases ([styles.css](src/styles.css)):**
+  - Disabled accidental text selection (`user-select: none`) while dragging, clicking, or double-clicking graph nodes.
+- **🧪 Persist Stopped State Across Modal Reopen ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx)):**
+  - Stopping Live Runtime Map now persists across closing and reopening the modal instead of auto-restarting on open.
+
 ## [0.7.4] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)
