@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -35,10 +35,14 @@ export function RuntimeMapModal({
   const [arch, setArch] = useState<ProjectArchitectureGraph | null>(null);
   const [selectedMod, setSelectedMod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [monitoringActive, setMonitoringActive] = useState(true);
+  const epochRef = useRef(0);
 
   const pollNow = useCallback(async () => {
+    const reqEpoch = epochRef.current;
     try {
       const snap = await experimentalApi.runtimePoll(workspacePath);
+      if (epochRef.current !== reqEpoch) return;
       setSnapshot(snap);
     } catch {
       // ignore transient poll error
@@ -46,17 +50,81 @@ export function RuntimeMapModal({
   }, [workspacePath]);
 
   useEffect(() => {
-    if (!open) return;
-    void experimentalApi.runtimeStart().catch(() => {});
+    if (!open) {
+      epochRef.current += 1;
+      void experimentalApi.runtimeStop().catch(() => {});
+      return;
+    }
+    setMonitoringActive(true);
     if (workspacePath) {
       void experimentalApi.analyzeProjectGraph(workspacePath).then(setArch).catch(() => {});
     }
-    void pollNow();
+  }, [open, workspacePath]);
+
+  useEffect(() => {
+    if (!open || !monitoringActive) return;
+    let cancelled = false;
+    void experimentalApi
+      .runtimeStart()
+      .then(() => {
+        if (!cancelled) void pollNow();
+      })
+      .catch(() => {});
+
     const timer = window.setInterval(() => {
-      void pollNow();
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [open, workspacePath, pollNow]);
+      if (!cancelled) void pollNow();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, monitoringActive, pollNow]);
+
+  const handleStopCollector = async () => {
+    epochRef.current += 1;
+    setMonitoringActive(false);
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            collectorRunning: false,
+            collectorUrl: null,
+            port: null,
+            processes: [],
+          }
+        : {
+            collectorRunning: false,
+            collectorUrl: null,
+            port: null,
+            processes: [],
+            modules: [],
+            recentSpans: [],
+            activeEdgeKeys: [],
+          }
+    );
+    try {
+      await experimentalApi.runtimeStop();
+      onNotify(
+        isRu
+          ? "Коллектор и мониторинг остановлены"
+          : "Runtime collector & monitoring stopped"
+      );
+    } catch (err) {
+      onNotify(String(err));
+    }
+  };
+
+  const handleStartCollector = async () => {
+    epochRef.current += 1;
+    setMonitoringActive(true);
+    try {
+      await experimentalApi.runtimeStart();
+      await pollNow();
+      onNotify(isRu ? "Мониторинг запущен" : "Runtime monitoring started");
+    } catch (err) {
+      onNotify(String(err));
+    }
+  };
 
   const visualModules = useMemo(() => {
     const telemetryMods = snapshot?.modules ?? [];
@@ -189,23 +257,27 @@ export function RuntimeMapModal({
             >
               <Trash2 size={14} />
             </button>
-            {snapshot?.collectorRunning ? (
+            {monitoringActive && snapshot?.collectorRunning ? (
               <button
                 type="button"
-                className="icon-btn"
-                title={isRu ? "Остановить коллектор" : "Stop Collector"}
-                onClick={() => void experimentalApi.runtimeStop().then(pollNow)}
+                className="secondary-btn"
+                style={{ borderColor: "rgba(239,68,68,0.45)", color: "#fca5a5" }}
+                title={isRu ? "Остановить коллектор и мониторинг" : "Stop Collector"}
+                onClick={() => void handleStopCollector()}
               >
-                <Square size={13} color="#ef4444" />
+                <Square size={12} color="#ef4444" />
+                <span>{isRu ? "Стоп" : "Stop"}</span>
               </button>
             ) : (
               <button
                 type="button"
-                className="icon-btn"
+                className="secondary-btn"
+                style={{ borderColor: "rgba(34,197,94,0.45)", color: "#86efac" }}
                 title={isRu ? "Запустить коллектор" : "Start Collector"}
-                onClick={() => void experimentalApi.runtimeStart().then(pollNow)}
+                onClick={() => void handleStartCollector()}
               >
-                <Play size={13} color="#22c55e" />
+                <Play size={12} color="#22c55e" />
+                <span>{isRu ? "Старт" : "Start"}</span>
               </button>
             )}
             <button type="button" className="icon-btn" onClick={onClose}>
@@ -219,12 +291,23 @@ export function RuntimeMapModal({
             <span
               className="exp-dot"
               style={{
-                backgroundColor: snapshot?.collectorRunning ? "#22c55e" : "#ef4444",
+                backgroundColor:
+                  monitoringActive && snapshot?.collectorRunning ? "#22c55e" : "#ef4444",
               }}
             />
             <span style={{ fontSize: 12 }}>
-              {isRu ? "Коллектор трассировки:" : "Trace Collector:"}{" "}
-              <code>{collectorUrl}</code>
+              {monitoringActive && snapshot?.collectorRunning ? (
+                <>
+                  {isRu ? "Коллектор трассировки:" : "Trace Collector:"}{" "}
+                  <code>{collectorUrl}</code>
+                </>
+              ) : (
+                <span style={{ color: "#fca5a5" }}>
+                  {isRu
+                    ? "Мониторинг остановлен (нажмите «Старт» для запуска)"
+                    : "Monitoring stopped (click Start to resume)"}
+                </span>
+              )}
             </span>
           </div>
           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>

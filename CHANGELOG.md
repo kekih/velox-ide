@@ -4,6 +4,18 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-12-27
+
+### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)
+- **🧪 Исправлена остановка Live Runtime Map ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx), [experimental.rs](src-tauri/src/experimental.rs)):**
+  - Кнопка **«Стоп»** теперь мгновенно останавливает и локальный HTTP-коллектор, и фоновый опрос процессов ПК (без перезапуска старым таймером и без гонки фоновых запросов), а при закрытии окна коллектор автоматически выключается.
+  - Опрос процессов в `exp_runtime_poll` перенесён в асинхронный `spawn_blocking` с кэшированием на 3 секунды для моментального отклика интерфейса.
+
+### 🇬🇧 English (Desktop PC Only · Experimental Features)
+- **🧪 Fixed Live Runtime Map Stop Control ([RuntimeMapModal.tsx](src/components/RuntimeMapModal.tsx), [experimental.rs](src-tauri/src/experimental.rs)):**
+  - Clicking **Stop** now immediately halts both the trace collector server and polling loop without stale in-flight polls overwriting stopped state, and cleanly shuts down on modal close.
+  - Moved `exp_runtime_poll` OS process inspection into non-blocking `spawn_blocking` with a 3s cache for instant UI responsiveness.
+
 ## [0.7.3] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux · Экспериментальные функции)

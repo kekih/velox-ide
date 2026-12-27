@@ -126,6 +126,7 @@ pub struct ExperimentalRuntimeState {
     port: Mutex<Option<u16>>,
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     spans: Arc<Mutex<Vec<RuntimeTraceSpan>>>,
+    cached_processes: Mutex<(u64, Vec<RuntimeProcessInfo>)>,
 }
 
 impl ExperimentalRuntimeState {
@@ -135,6 +136,7 @@ impl ExperimentalRuntimeState {
             port: Mutex::new(None),
             shutdown_tx: Mutex::new(None),
             spans: Arc::new(Mutex::new(Vec::new())),
+            cached_processes: Mutex::new((0, Vec::new())),
         }
     }
 }
@@ -1154,7 +1156,7 @@ fn inspect_pc_processes(root_path: &str) -> Vec<RuntimeProcessInfo> {
 }
 
 #[tauri::command]
-pub fn exp_runtime_poll(
+pub async fn exp_runtime_poll(
     state: State<'_, ExperimentalRuntimeState>,
     root_path: Option<String>,
 ) -> Result<RuntimeTwinSnapshot, String> {
@@ -1207,7 +1209,34 @@ pub fn exp_runtime_poll(
         .collect();
     modules.sort_by(|a, b| b.requests.cmp(&a.requests));
 
-    let processes = inspect_pc_processes(root_path.as_deref().unwrap_or(""));
+    let processes = if !collector_running {
+        Vec::new()
+    } else {
+        let cached = state
+            .cached_processes
+            .lock()
+            .ok()
+            .and_then(|g| {
+                if current.saturating_sub(g.0) < 3000 {
+                    Some(g.1.clone())
+                } else {
+                    None
+                }
+            });
+        if let Some(hit) = cached {
+            hit
+        } else {
+            let rp = root_path.unwrap_or_default();
+            let fresh = tokio::task::spawn_blocking(move || inspect_pc_processes(&rp))
+                .await
+                .unwrap_or_default();
+            if let Ok(mut g) = state.cached_processes.lock() {
+                *g = (now_ms(), fresh.clone());
+            }
+            fresh
+        }
+    };
+
     let recent_spans: Vec<RuntimeTraceSpan> = spans.into_iter().rev().take(60).collect();
 
     Ok(RuntimeTwinSnapshot {
