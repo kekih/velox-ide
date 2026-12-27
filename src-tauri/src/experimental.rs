@@ -828,7 +828,7 @@ pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectur
         nodes,
         edges,
         obsidian_canvas_json,
-        markdown_summary,
+        markdown_summary: md,
     })
 }
 
@@ -1008,8 +1008,9 @@ pub fn exp_runtime_emit_demo(
             let dst = base_names[(i + 1) % base_names.len()].clone();
             let idx = ((ts as usize) + i) % sample_ops.len();
             let (method, route, kind, status, lat, err) = &sample_ops[idx];
+            let span_id = format!("demo_{}_{}", ts, guard.len());
             guard.push(RuntimeTraceSpan {
-                id: format!("demo_{}_{}", ts, guard.len()),
+                id: span_id,
                 source_module: src,
                 target_module: dst,
                 kind: (*kind).to_string(),
