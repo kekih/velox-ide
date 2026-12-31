@@ -4,6 +4,26 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-31
+
+### 🇷🇺 Русский (ПК Windows/Linux и Android 15+)
+- **Исправлен баг с коммитами Git ([git.rs](src-tauri/src/git.rs), [github.rs](src-tauri/src/github.rs), [GitPanel.tsx](src/components/GitPanel.tsx), [App.tsx](src/App.tsx)):**
+  - Исправлена работа `git status` / `git commit` при открытии подпапок репозитория (разрешение `--show-toplevel`) и файлов с кириллицей/пробелами (`--porcelain=v1 -z -uall`).
+  - Исправлена подстановка `user.name` и `user.email` (из профиля GitHub или локального фолбэка) в `git_commit` и `github_push_repo` / `github_publish_workspace`, чтобы коммиты не падали при пустом глобальном конфиге Git.
+  - Перед коммитом несохранённые вкладки редактора автоматически сохраняются (`onSaveAllDirty`), добавлены переключатель авто-индексации, кнопка «Коммит + Push», живое авто-обновление статуса Git и баннер ошибок.
+  - На Android `git.rs` автоматически использует `git` из Linux-контейнера, если системный `git` отсутствует.
+- **Полностью доработанный Linux-контейнер для Android ([linux.rs](src-tauri/src/linux.rs), [terminal.rs](src-tauri/src/terminal.rs), [LinuxSettingsTab.tsx](src/components/LinuxSettingsTab.tsx)):**
+  - Реализован полноценный интерактивный POSIX PTY (`/dev/ptmx` + `/bin/bash -i`) для Linux-терминала на Android (поддержка стрелок, Tab, `nano`/`vim`, `Ctrl+C`, цветов и ресайза) с надёжным фолбэком, сохраняющим `cd` и окружение.
+  - Улучшена совместимость PRoot с Android 15 и Ubuntu 24.04 / Debian 12: ядро `-k 6.6.0-velox-arm64`, бинды `/dev/urandom`, `/dev/fd`, группы `aid_inet`/`_apt`, `DEBIAN_FRONTEND=noninteractive`, LAN `NO_PROXY`, несколько зеркал скачивания rootfs.
+  - В настройках Linux добавлены: диагностика сети/DNS/утилит (`linux_diagnostics`), установка стеков разработчика в 1 клик (`Base`, `Python`, `Node.js`, `C/C++`, `Java`, `Rust`, `Full`), очистка кэша APT, менеджер фоновых серверов (`linux_list_running`) и создание/удаление файлов/папок внутри контейнера.
+
+### 🇬🇧 English (Desktop PC & Android 15+)
+- **Fixed Git Commit & Push Bugs ([git.rs](src-tauri/src/git.rs), [github.rs](src-tauri/src/github.rs), [GitPanel.tsx](src/components/GitPanel.tsx), [App.tsx](src/App.tsx)):**
+  - Resolved repository top-level (`--show-toplevel`) and switched status parsing to `--porcelain=v1 -z -uall` so staged/unstaged/renamed/UTF-8 paths always stage and commit cleanly.
+  - Fixed missing `user.email` / `safe.directory` in `github_push_repo` and `github_publish_workspace`, added auto-saving of dirty editor tabs before commit, auto-staging toggle, `Commit & Push` action, live Git polling, and Android container `git` fallback.
+- **Completed Android Linux Container Subsystem ([linux.rs](src-tauri/src/linux.rs), [terminal.rs](src-tauri/src/terminal.rs), [LinuxSettingsTab.tsx](src/components/LinuxSettingsTab.tsx)):**
+  - Added real interactive POSIX PTY (`/dev/ptmx`) inside PRoot with stateful `cd` fallback, Android 15 `aid_inet`/`_apt`/FD binds, kernel version spoofing (`-k 6.6.0-velox-arm64`), multi-mirror rootfs fallback, live network/tool diagnostics, 1-click dev stack installers, running background server tracker, and container filesystem create/delete actions.
+
 ## [0.8.1] - 2026-12-27
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux)

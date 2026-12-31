@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { listenEvent as listen } from "../api/bridge";
 import {
+  Activity,
   CheckCircle2,
   Download,
   FileCode2,
+  FilePlus2,
   FolderOpen,
+  FolderPlus,
   Globe,
   HardDrive,
   KeyRound,
+  Package,
   Play,
   RefreshCw,
   Save,
+  Server,
   Shield,
   Smartphone,
   Square,
@@ -22,9 +27,11 @@ import { linuxApi } from "../api/tauri";
 import type {
   FileEntry,
   LinuxConfig,
+  LinuxDiagnostics,
   LinuxDistro,
   LinuxExecOutput,
   LinuxInstallProgress,
+  LinuxRunningTask,
   LinuxStatus,
   UiLanguage,
 } from "../types";
@@ -74,6 +81,12 @@ export function LinuxSettingsTab({
   const [installProgress, setInstallProgress] = useState<LinuxInstallProgress | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Diagnostics & running background tasks
+  const [diag, setDiag] = useState<LinuxDiagnostics | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [runningTasks, setRunningTasks] = useState<LinuxRunningTask[]>([]);
+  const [stackBusy, setStackBusy] = useState<string | null>(null);
+
   // Container filesystem explorer
   const [fsSubPath, setFsSubPath] = useState("/");
   const [fsEntries, setFsEntries] = useState<FileEntry[]>([]);
@@ -86,15 +99,25 @@ export function LinuxSettingsTab({
   const [bgRunId, setBgRunId] = useState<string | null>(null);
   const [cmdOutput, setCmdOutput] = useState("");
 
+  const refreshRunningTasks = useCallback(async () => {
+    try {
+      const list = await linuxApi.listRunning();
+      setRunningTasks(list);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const s = await linuxApi.status();
       setStatus(s);
       setCfg(s.config);
+      void refreshRunningTasks();
     } catch (err) {
       onNotify(String(err));
     }
-  }, [onNotify]);
+  }, [onNotify, refreshRunningTasks]);
 
   const loadContainerFs = useCallback(
     async (sub: string, distro?: LinuxDistro) => {
@@ -140,6 +163,9 @@ export function LinuxSettingsTab({
         const next = prev + ev.payload.text;
         return next.length > 24000 ? next.slice(-24000) : next;
       });
+      if (ev.payload.stream === "status") {
+        void refreshRunningTasks();
+      }
     }).then((u) => {
       unlistenExec = u;
     });
@@ -147,7 +173,25 @@ export function LinuxSettingsTab({
       unlistenInstall?.();
       unlistenExec?.();
     };
-  }, []);
+  }, [refreshRunningTasks]);
+
+  const activeDistro: LinuxDistro = cfg.distro === "debian" ? "debian" : "ubuntu";
+  const activeInstalled =
+    activeDistro === "debian"
+      ? Boolean(status?.debianInstalled)
+      : Boolean(status?.ubuntuInstalled);
+
+  const runDiagnostics = async (target?: LinuxDistro) => {
+    setDiagBusy(true);
+    try {
+      const res = await linuxApi.diagnostics(target ?? activeDistro);
+      setDiag(res);
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setDiagBusy(false);
+    }
+  };
 
   const handleInstall = async (distro: LinuxDistro) => {
     setInstallingDistro(distro);
@@ -169,6 +213,7 @@ export function LinuxSettingsTab({
           : `${distro.toUpperCase()} container installed & ready!`
       );
       void loadContainerFs("/", distro);
+      void runDiagnostics(distro);
     } catch (err) {
       onNotify(String(err));
     } finally {
@@ -189,6 +234,7 @@ export function LinuxSettingsTab({
     try {
       const next = await linuxApi.remove(distro);
       setStatus(next);
+      setDiag(null);
       onNotify(isRu ? `${distro} удалён` : `${distro} removed`);
     } catch (err) {
       onNotify(String(err));
@@ -223,7 +269,7 @@ export function LinuxSettingsTab({
     try {
       const res = await linuxApi.exec({
         command,
-        distro: (cfg.distro === "debian" ? "debian" : "ubuntu") as LinuxDistro,
+        distro: activeDistro,
         workspacePath,
         background: isBg,
         timeoutSecs: 240,
@@ -231,6 +277,7 @@ export function LinuxSettingsTab({
       if (res.background) {
         setBgRunId(res.runId);
         setCmdOutput((p) => p + `[Running in background: ${res.runId}]\n`);
+        void refreshRunningTasks();
       } else {
         setCmdOutput((p) =>
           p
@@ -245,22 +292,58 @@ export function LinuxSettingsTab({
     }
   };
 
-  const stopBg = async () => {
-    if (!bgRunId) return;
+  const handleBootstrapStack = async (stack: string, label: string) => {
+    setStackBusy(stack);
+    setCmdOutput(`$ installing ${label}...\n`);
     try {
-      await linuxApi.stopExec(bgRunId);
-      setBgRunId(null);
-      setCmdOutput((p) => p + "\n[Process stopped]\n");
+      const res = await linuxApi.bootstrapDev(activeDistro, stack);
+      setCmdOutput((p) => `${p}\n[exit ${res.exitCode}]\n`);
+      if (res.exitCode === 0) {
+        onNotify(
+          isRu ? `Установлено: ${label}` : `Installed ${label}`
+        );
+        void runDiagnostics(activeDistro);
+        void refresh();
+      } else {
+        onNotify(
+          isRu
+            ? `Установка "${label}" завершилась с кодом ${res.exitCode}`
+            : `Stack "${label}" exited with code ${res.exitCode}`
+        );
+      }
+    } catch (err) {
+      setCmdOutput((p) => `${p}\nError: ${String(err)}\n`);
+      onNotify(String(err));
+    } finally {
+      setStackBusy(null);
+    }
+  };
+
+  const handleAptClean = async () => {
+    setStackBusy("clean");
+    try {
+      await linuxApi.aptClean(activeDistro);
+      onNotify(isRu ? "Кэш APT очищен" : "APT cache cleaned");
+      void refresh();
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setStackBusy(null);
+    }
+  };
+
+  const stopBg = async (targetRunId?: string) => {
+    const rid = targetRunId ?? bgRunId;
+    if (!rid) return;
+    try {
+      await linuxApi.stopExec(rid);
+      if (rid === bgRunId) setBgRunId(null);
+      setCmdOutput((p) => p + `\n[Process ${rid} stopped]\n`);
+      void refreshRunningTasks();
     } catch (err) {
       onNotify(String(err));
     }
   };
-
-  const activeDistro: LinuxDistro = cfg.distro === "debian" ? "debian" : "ubuntu";
-  const activeInstalled =
-    activeDistro === "debian"
-      ? Boolean(status?.debianInstalled)
-      : Boolean(status?.ubuntuInstalled);
 
   const navigateFs = (sub: string) => {
     void loadContainerFs(sub, activeDistro);
@@ -271,6 +354,48 @@ export function LinuxSettingsTab({
     const clean = fsSubPath.replace(/\/+$/, "");
     const idx = clean.lastIndexOf("/");
     navigateFs(idx <= 0 ? "/" : clean.slice(0, idx));
+  };
+
+  const handleCreateContainerEntry = async (isDir: boolean) => {
+    const promptLabel = isDir
+      ? isRu
+        ? `Создать папку в ${fsSubPath}:`
+        : `New folder name in ${fsSubPath}:`
+      : isRu
+      ? `Создать файл в ${fsSubPath}:`
+      : `New file name in ${fsSubPath}:`;
+    const name = window.prompt(promptLabel)?.trim();
+    if (!name) return;
+    const targetSub =
+      fsSubPath === "/" ? `/${name}` : `${fsSubPath.replace(/\/+$/, "")}/${name}`;
+    try {
+      await linuxApi.createEntry(activeDistro, targetSub, isDir);
+      void loadContainerFs(fsSubPath, activeDistro);
+    } catch (err) {
+      onNotify(String(err));
+    }
+  };
+
+  const handleDeleteContainerEntry = async (entry: FileEntry) => {
+    const targetSub =
+      fsSubPath === "/"
+        ? `/${entry.name}`
+        : `${fsSubPath.replace(/\/+$/, "")}/${entry.name}`;
+    if (
+      !window.confirm(
+        isRu
+          ? `Удалить "${targetSub}" внутри контейнера?`
+          : `Delete "${targetSub}" inside container?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await linuxApi.deleteEntry(activeDistro, targetSub);
+      void loadContainerFs(fsSubPath, activeDistro);
+    } catch (err) {
+      onNotify(String(err));
+    }
   };
 
   return (
@@ -285,8 +410,8 @@ export function LinuxSettingsTab({
           </h3>
           <p className="setting-desc" style={{ marginTop: 4 }}>
             {isRu
-              ? "Полноценный ARM64 Linux-контейнер прямо в телефоне: сборка кода, apt, Python/Node/GCC/Rust, локальный хостинг серверов, настройка интернета, VPN, прокси, root-пароля и доступ для ИИ-агента."
-              : "Full ARM64 Linux container on your phone: apt packages, builds, local hosting, internet/DNS, VPN, proxy, root password, and full AI Agent access."}
+              ? "Полноценный ARM64 Linux-контейнер прямо в телефоне: интерактивный PTY-терминал, сборка кода, apt, Python/Node/GCC/Rust/Java, локальный хостинг серверов, настройка интернета, VPN, прокси, root-пароля и доступ для ИИ-агента."
+              : "Full ARM64 Linux container on your phone: interactive PTY terminal, apt packages, builds, local hosting, internet/DNS, VPN, proxy, root password, and full AI Agent access."}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -303,7 +428,7 @@ export function LinuxSettingsTab({
         </div>
       </div>
 
-      {/* PRoot runtime diagnostic */}
+      {/* PRoot runtime & Diagnostics */}
       {status && (
         <div className="lsp-server-card" style={{ marginBottom: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -312,22 +437,94 @@ export function LinuxSettingsTab({
               {status.prootReady ? (
                 <span style={{ color: "#22c55e" }}>
                   <CheckCircle2 size={13} style={{ verticalAlign: "middle", marginRight: 4 }} />
-                  {isRu ? "Готов (ARM64 NDK + Loader)" : "Ready (ARM64 NDK + Loader)"}
+                  {isRu ? "Готов (ARM64 NDK + PTY + Loader)" : "Ready (ARM64 NDK + PTY + Loader)"}
                 </span>
               ) : (
                 <span style={{ color: "#f59e0b" }}>
                   {isRu
-                    ? "libproot.so не найден — переустановите APK v0.6.1+"
-                    : "libproot.so not bundled yet — install Android APK v0.6.1+"}
+                    ? "libproot.so не найден — доступно только на Android APK"
+                    : "libproot.so not bundled (Android APK runtime only)"}
                 </span>
               )}
             </span>
-            {status.prootPath && (
-              <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                {status.prootPath}
-              </span>
-            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {status.prootPath && (
+                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  {status.prootPath}
+                </span>
+              )}
+              {activeInstalled && (
+                <button
+                  className="secondary-btn mini"
+                  disabled={diagBusy}
+                  onClick={() => void runDiagnostics()}
+                >
+                  <Activity size={12} />
+                  <span>
+                    {diagBusy
+                      ? isRu
+                        ? "Проверка..."
+                        : "Checking..."
+                      : isRu
+                      ? "Диагностика сети и утилит"
+                      : "Check Network & Tools"}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {diag && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12 }}>
+                <span>
+                  DNS:{" "}
+                  <strong style={{ color: diag.dnsOk ? "#22c55e" : "#f87171" }}>
+                    {diag.dnsOk ? "OK" : "FAIL"}
+                  </strong>
+                </span>
+                <span>
+                  {isRu ? "Интернет:" : "Internet:"}{" "}
+                  <strong style={{ color: diag.internetOk ? "#22c55e" : "#f87171" }}>
+                    {diag.internetOk ? diag.internetMessage : diag.internetMessage || "FAIL"}
+                  </strong>
+                </span>
+                <span>
+                  {isRu ? "Диск:" : "Disk:"} <strong>{diag.diskUsedMb.toFixed(1)} MB</strong>
+                </span>
+                {diag.proxyActive && (
+                  <span>
+                    Proxy: <code>{diag.proxyActive}</code>
+                  </span>
+                )}
+              </div>
+              {diag.kernelUname && (
+                <div style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
+                  {diag.kernelUname}
+                </div>
+              )}
+              {diag.tools.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {diag.tools.map((t) => (
+                    <span
+                      key={t.name}
+                      title={t.version || (t.installed ? "installed" : "not installed")}
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        border: `1px solid ${t.installed ? "rgba(34, 197, 94, 0.45)" : "var(--border)"}`,
+                        background: t.installed ? "rgba(34, 197, 94, 0.12)" : "transparent",
+                        color: t.installed ? "#4ade80" : "var(--text-muted)",
+                      }}
+                    >
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -437,6 +634,94 @@ export function LinuxSettingsTab({
                 transition: "width 0.25s ease",
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* 1-Click Dev Stacks */}
+      {activeInstalled && (
+        <div className="lsp-server-card" style={{ marginBottom: 16 }}>
+          <div className="lsp-server-top" style={{ flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+            <strong>
+              <Package size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+              {isRu
+                ? `Быстрая установка пакетов и стеков (${activeDistro.toUpperCase()})`
+                : `One-Click Dev Stacks (${activeDistro.toUpperCase()})`}
+            </strong>
+            <button
+              className="secondary-btn mini"
+              disabled={stackBusy !== null}
+              onClick={() => void handleAptClean()}
+            >
+              <Trash2 size={11} />
+              <span>{isRu ? "Очистить кэш APT" : "Clean APT Cache"}</span>
+            </button>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[
+              { id: "base", label: isRu ? "База (git, curl, nano)" : "Base (git, curl, nano)" },
+              { id: "python", label: "Python 3 + pip" },
+              { id: "node", label: "Node.js + npm" },
+              { id: "cpp", label: "C/C++ (gcc, cmake)" },
+              { id: "java", label: "Java 17 JDK" },
+              { id: "rust", label: "Rust (rustup)" },
+              { id: "full", label: isRu ? "Полный стек" : "Full Dev Stack" },
+            ].map((st) => (
+              <button
+                key={st.id}
+                className="secondary-btn mini"
+                disabled={stackBusy !== null}
+                onClick={() => void handleBootstrapStack(st.id, st.label)}
+              >
+                <Download size={11} />
+                <span>{stackBusy === st.id ? "..." : st.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Active Background Servers */}
+      {runningTasks.length > 0 && (
+        <div className="lsp-server-card" style={{ marginBottom: 16, borderColor: "rgba(34, 197, 94, 0.4)" }}>
+          <div className="lsp-server-top" style={{ marginBottom: 8 }}>
+            <strong>
+              <Server size={13} style={{ verticalAlign: "middle", marginRight: 5, color: "#4ade80" }} />
+              {isRu ? `Запущенные серверы (${runningTasks.length})` : `Active Background Processes (${runningTasks.length})`}
+            </strong>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {runningTasks.map((t) => (
+              <div
+                key={t.runId}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "6px 8px",
+                  borderRadius: 6,
+                  background: "var(--bg-root)",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {t.command}
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                    {t.distro.toUpperCase()} · {t.runId}
+                    {t.detectedPort ? ` · http://127.0.0.1:${t.detectedPort}` : ""}
+                  </div>
+                </div>
+                <button
+                  className="secondary-btn mini"
+                  onClick={() => void stopBg(t.runId)}
+                >
+                  <Square size={11} color="var(--red)" />
+                  <span>{isRu ? "Стоп" : "Stop"}</span>
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -554,14 +839,14 @@ export function LinuxSettingsTab({
 
       <div className="setting-row">
         <div>
-          <div className="setting-label">VPN MTU &amp; Seccomp</div>
+          <div className="setting-label">VPN MTU, LAN Bypass &amp; Seccomp</div>
           <div className="setting-desc">
             {isRu
-              ? "MTU (1280 рекомендуется для VPN) и PROOT_NO_SECCOMP для Android 15."
-              : "MTU size and Android 15 PRoot seccomp bypass"}
+              ? "MTU (1280 рекомендуется для VPN), обход LAN и PROOT_NO_SECCOMP для Android 15."
+              : "MTU size, local subnet bypass, and Android 15 PRoot seccomp bypass"}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <input
             type="number"
             className="setting-text-input"
@@ -571,6 +856,14 @@ export function LinuxSettingsTab({
             value={cfg.vpnMtu}
             onChange={(e) => setCfg({ ...cfg, vpnMtu: Number(e.target.value) || 1280 })}
           />
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              checked={cfg.vpnAllowLan}
+              onChange={(e) => setCfg({ ...cfg, vpnAllowLan: e.target.checked })}
+            />
+            <span>Allow LAN</span>
+          </label>
           <label className="inline-check">
             <input
               type="checkbox"
@@ -697,7 +990,7 @@ export function LinuxSettingsTab({
         />
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginTop: 12, marginBottom: 18 }}>
+      <div style={{ display: "flex", gap: 8, marginTop: 12, marginBottom: 18, flexWrap: "wrap" }}>
         <button
           className="primary-btn"
           disabled={saving}
@@ -725,7 +1018,7 @@ export function LinuxSettingsTab({
         )}
       </div>
 
-      {/* Container FS Browser */}
+      {/* Container FS Browser with CRUD */}
       {activeInstalled && (
         <div className="lsp-server-card" style={{ marginBottom: 16 }}>
           <div className="lsp-server-top" style={{ flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
@@ -740,10 +1033,33 @@ export function LinuxSettingsTab({
                   {p}
                 </button>
               ))}
+              <button
+                className="secondary-btn mini"
+                title={isRu ? "Создать файл" : "New File"}
+                onClick={() => void handleCreateContainerEntry(false)}
+              >
+                <FilePlus2 size={11} />
+                <span>{isRu ? "Файл" : "File"}</span>
+              </button>
+              <button
+                className="secondary-btn mini"
+                title={isRu ? "Создать папку" : "New Folder"}
+                onClick={() => void handleCreateContainerEntry(true)}
+              >
+                <FolderPlus size={11} />
+                <span>{isRu ? "Папка" : "Folder"}</span>
+              </button>
+              <button
+                className="secondary-btn mini"
+                title={isRu ? "Обновить" : "Refresh"}
+                onClick={() => navigateFs(fsSubPath)}
+              >
+                <RefreshCw size={11} />
+              </button>
             </div>
           </div>
           {fsError && <div style={{ color: "#f87171", fontSize: 12 }}>{fsError}</div>}
-          <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+          <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
             {fsEntries.map((entry) => (
               <div
                 key={entry.path}
@@ -754,6 +1070,7 @@ export function LinuxSettingsTab({
                   padding: "4px 6px",
                   borderRadius: 6,
                   background: "rgba(255,255,255,0.02)",
+                  gap: 6,
                 }}
               >
                 <button
@@ -765,6 +1082,7 @@ export function LinuxSettingsTab({
                     color: "inherit",
                     textAlign: "left",
                     flex: 1,
+                    minWidth: 0,
                   }}
                   onClick={() => {
                     if (entry.isDir) {
@@ -780,16 +1098,27 @@ export function LinuxSettingsTab({
                   ) : (
                     <FileCode2 size={13} color="var(--text-muted)" />
                   )}
-                  <span style={{ fontSize: 12 }}>{entry.name}</span>
+                  <span style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {entry.name}
+                  </span>
                 </button>
-                {entry.isDir && onOpenWorkspace && (
+                <div style={{ display: "flex", gap: 4 }}>
+                  {entry.isDir && onOpenWorkspace && (
+                    <button
+                      className="secondary-btn mini"
+                      onClick={() => onOpenWorkspace(entry.path)}
+                    >
+                      {isRu ? "Рабочая" : "Open"}
+                    </button>
+                  )}
                   <button
                     className="secondary-btn mini"
-                    onClick={() => onOpenWorkspace(entry.path)}
+                    title={isRu ? "Удалить" : "Delete"}
+                    onClick={() => void handleDeleteContainerEntry(entry)}
                   >
-                    {isRu ? "Рабочая" : "Open"}
+                    <Trash2 size={11} color="#f87171" />
                   </button>
-                )}
+                </div>
               </div>
             ))}
           </div>
@@ -799,7 +1128,7 @@ export function LinuxSettingsTab({
       {/* Linux Quick Console & Server Hosting */}
       {activeInstalled && (
         <div className="lsp-server-card">
-          <div className="lsp-server-top" style={{ marginBottom: 8 }}>
+          <div className="lsp-server-top" style={{ marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
             <strong>
               <Terminal size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
               {isRu
@@ -810,25 +1139,9 @@ export function LinuxSettingsTab({
               {onOpenLinuxTerminal && (
                 <button className="primary-btn mini" onClick={onOpenLinuxTerminal}>
                   <Terminal size={12} />
-                  <span>{isRu ? "В интерактивный терминал" : "Open Shell"}</span>
+                  <span>{isRu ? "Интерактивный терминал" : "Open Interactive Shell"}</span>
                 </button>
               )}
-              <button
-                className="secondary-btn mini"
-                onClick={() =>
-                  void runCmd("apt-get update && apt-get install -y curl git nano ca-certificates", false)
-                }
-              >
-                apt base tools
-              </button>
-              <button
-                className="secondary-btn mini"
-                onClick={() =>
-                  void runCmd("apt-get update && apt-get install -y python3 python3-pip nodejs npm", false)
-                }
-              >
-                + Python &amp; Node
-              </button>
               <button
                 className="secondary-btn mini"
                 onClick={() =>

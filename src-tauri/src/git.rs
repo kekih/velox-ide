@@ -1,6 +1,9 @@
 use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
+use tauri::{AppHandle, State};
+
+use crate::github::{git_auth_args, GithubState};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -32,7 +35,17 @@ pub struct GitDiffResult {
     pub diff: String,
 }
 
-fn run_git(root_path: &str, args: &[&str]) -> Result<std::process::Output, String> {
+struct GitOutput {
+    success: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn run_git_with_app(
+    app: Option<&AppHandle>,
+    root_path: &str,
+    args: &[&str],
+) -> Result<GitOutput, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-c")
         .arg("safe.directory=*")
@@ -45,21 +58,58 @@ fn run_git(root_path: &str, args: &[&str]) -> Result<std::process::Output, Strin
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.output()
-        .map_err(|e| format!("Failed to run git command: {e}"))
+
+    match cmd.output() {
+        Ok(o) => Ok(GitOutput {
+            success: o.status.success(),
+            stdout: o.stdout,
+            stderr: o.stderr,
+        }),
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            if let Some(app_handle) = app {
+                if let Some(res) =
+                    crate::linux::exec_git_in_container_sync(app_handle, root_path, args)
+                {
+                    return res.map(|(success, stdout, stderr)| GitOutput {
+                        success,
+                        stdout,
+                        stderr,
+                    });
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = app;
+            Err(format!("Failed to run git command: {e}"))
+        }
+    }
 }
 
-fn current_branch_name(root_path: &str) -> String {
-    if let Ok(sym) = run_git(root_path, &["symbolic-ref", "--short", "HEAD"]) {
-        if sym.status.success() {
+fn resolve_repo_root(app: Option<&AppHandle>, root_path: &str) -> String {
+    if let Ok(out) = run_git_with_app(app, root_path, &["rev-parse", "--show-toplevel"]) {
+        if out.success {
+            let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !top.is_empty() {
+                if Path::new(&top).exists() {
+                    return top;
+                }
+            }
+        }
+    }
+    root_path.to_string()
+}
+
+fn current_branch_name(app: Option<&AppHandle>, repo_root: &str) -> String {
+    if let Ok(sym) = run_git_with_app(app, repo_root, &["symbolic-ref", "--short", "HEAD"]) {
+        if sym.success {
             let name = String::from_utf8_lossy(&sym.stdout).trim().to_string();
             if !name.is_empty() {
                 return name;
             }
         }
     }
-    if let Ok(out) = run_git(root_path, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        if out.status.success() {
+    if let Ok(out) = run_git_with_app(app, repo_root, &["rev-parse", "--abbrev-ref", "HEAD"]) {
+        if out.success {
             let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !name.is_empty() && name != "HEAD" {
                 return name;
@@ -70,7 +120,7 @@ fn current_branch_name(root_path: &str) -> String {
 }
 
 #[tauri::command]
-pub fn git_status(root_path: String) -> Result<GitStatusSummary, String> {
+pub fn git_status(app: AppHandle, root_path: String) -> Result<GitStatusSummary, String> {
     if !Path::new(&root_path).exists() {
         return Ok(GitStatusSummary {
             is_repo: false,
@@ -79,8 +129,8 @@ pub fn git_status(root_path: String) -> Result<GitStatusSummary, String> {
         });
     }
 
-    let check = run_git(&root_path, &["rev-parse", "--is-inside-work-tree"])?;
-    let is_repo = check.status.success() && String::from_utf8_lossy(&check.stdout).trim() == "true";
+    let check = run_git_with_app(Some(&app), &root_path, &["rev-parse", "--is-inside-work-tree"])?;
+    let is_repo = check.success && String::from_utf8_lossy(&check.stdout).trim() == "true";
 
     if !is_repo {
         return Ok(GitStatusSummary {
@@ -90,42 +140,47 @@ pub fn git_status(root_path: String) -> Result<GitStatusSummary, String> {
         });
     }
 
-    let branch = current_branch_name(&root_path);
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let branch = current_branch_name(Some(&app), &repo_root);
 
-    let status_out = run_git(&root_path, &["status", "--porcelain=v1", "-uall"])?;
-    if !status_out.status.success() {
+    // `-z` outputs NUL-separated exact UTF-8 paths without quoting/escaping corruption
+    let status_out =
+        run_git_with_app(Some(&app), &repo_root, &["status", "--porcelain=v1", "-z", "-uall"])?;
+    if !status_out.success {
         return Err(String::from_utf8_lossy(&status_out.stderr).into_owned());
     }
 
-    let stdout = String::from_utf8_lossy(&status_out.stdout);
     let mut files = Vec::new();
-
-    for line in stdout.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.len() < 4 {
+    let chunks: Vec<&[u8]> = status_out.stdout.split(|&b| b == 0).collect();
+    let mut i = 0usize;
+    while i < chunks.len() {
+        let rec = chunks[i];
+        i += 1;
+        if rec.len() < 4 {
             continue;
         }
-        let chars: Vec<char> = line.chars().collect();
-        let x = chars[0];
-        let y = chars[1];
-        let raw_path = line[3..].trim();
-        let normalized_raw = if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
-            raw_path.rsplit(" -> ").next().unwrap_or(raw_path)
-        } else {
-            raw_path
-        };
-        let clean_path = normalized_raw
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or(normalized_raw)
-            .replace('\\', "/");
+        let x = rec[0] as char;
+        let y = rec[1] as char;
+        let path_bytes = &rec[3..];
+        let raw_path = String::from_utf8_lossy(path_bytes).replace('\\', "/");
+
+        // In `-z` mode, rename/copy (`R` or `C` in X or Y) is followed by original path NUL record
+        if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+            if i < chunks.len() {
+                i += 1;
+            }
+        }
+
+        if raw_path.is_empty() {
+            continue;
+        }
 
         let untracked = x == '?' && y == '?';
         let staged = !untracked && x != ' ';
         let unstaged = untracked || y != ' ';
 
         files.push(GitFileStatus {
-            path: clean_path,
+            path: raw_path,
             index_status: x.to_string(),
             worktree_status: y.to_string(),
             staged,
@@ -142,7 +197,13 @@ pub fn git_status(root_path: String) -> Result<GitStatusSummary, String> {
 }
 
 #[tauri::command]
-pub fn git_diff(root_path: String, file_path: String, staged: bool) -> Result<GitDiffResult, String> {
+pub fn git_diff(
+    app: AppHandle,
+    root_path: String,
+    file_path: String,
+    staged: bool,
+) -> Result<GitDiffResult, String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
     let mut args = vec!["diff", "--no-color"];
     if staged {
         args.push("--cached");
@@ -150,12 +211,11 @@ pub fn git_diff(root_path: String, file_path: String, staged: bool) -> Result<Gi
     args.push("--");
     args.push(&file_path);
 
-    let out = run_git(&root_path, &args)?;
+    let out = run_git_with_app(Some(&app), &repo_root, &args)?;
     let mut diff = String::from_utf8_lossy(&out.stdout).into_owned();
 
-    // For untracked files, synthesize a clean unified diff preview from file contents
     if diff.trim().is_empty() && !staged {
-        let full = Path::new(&root_path).join(&file_path);
+        let full = Path::new(&repo_root).join(&file_path);
         if full.is_file() {
             if let Ok(content) = std::fs::read_to_string(&full) {
                 let lines: Vec<&str> = content.lines().collect();
@@ -181,21 +241,22 @@ pub fn git_diff(root_path: String, file_path: String, staged: bool) -> Result<Gi
 }
 
 #[tauri::command]
-pub fn git_stage(root_path: String, file_path: String) -> Result<(), String> {
-    let out = run_git(&root_path, &["add", "--", &file_path])?;
-    if !out.status.success() {
+pub fn git_stage(app: AppHandle, root_path: String, file_path: String) -> Result<(), String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let out = run_git_with_app(Some(&app), &repo_root, &["add", "--", &file_path])?;
+    if !out.success {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn git_unstage(root_path: String, file_path: String) -> Result<(), String> {
-    let out = run_git(&root_path, &["restore", "--staged", "--", &file_path])?;
-    if !out.status.success() {
-        // Fallback for initial commit with no HEAD
-        let rm_out = run_git(&root_path, &["rm", "--cached", "--", &file_path])?;
-        if !rm_out.status.success() {
+pub fn git_unstage(app: AppHandle, root_path: String, file_path: String) -> Result<(), String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let out = run_git_with_app(Some(&app), &repo_root, &["restore", "--staged", "--", &file_path])?;
+    if !out.success {
+        let rm_out = run_git_with_app(Some(&app), &repo_root, &["rm", "--cached", "--", &file_path])?;
+        if !rm_out.success {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
     }
@@ -203,25 +264,34 @@ pub fn git_unstage(root_path: String, file_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn git_stage_all(root_path: String) -> Result<(), String> {
-    let out = run_git(&root_path, &["add", "-A"])?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+pub fn git_stage_all(app: AppHandle, root_path: String) -> Result<(), String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let out = run_git_with_app(Some(&app), &repo_root, &["add", "-A"])?;
+    if !out.success {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("{stderr}\n{stdout}").trim().to_string());
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn git_discard(root_path: String, file_path: String, untracked: bool) -> Result<(), String> {
+pub fn git_discard(
+    app: AppHandle,
+    root_path: String,
+    file_path: String,
+    untracked: bool,
+) -> Result<(), String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
     if untracked {
-        let full = Path::new(&root_path).join(&file_path);
+        let full = Path::new(&repo_root).join(&file_path);
         if full.exists() {
             std::fs::remove_file(&full).map_err(|e| format!("Failed to remove untracked file: {e}"))?;
         }
         return Ok(());
     }
-    let out = run_git(&root_path, &["restore", "--", &file_path])?;
-    if !out.status.success() {
+    let out = run_git_with_app(Some(&app), &repo_root, &["restore", "--", &file_path])?;
+    if !out.success {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
     Ok(())
@@ -229,54 +299,102 @@ pub fn git_discard(root_path: String, file_path: String, untracked: bool) -> Res
 
 #[tauri::command]
 pub fn git_commit(
+    app: AppHandle,
+    github_state: State<'_, GithubState>,
     root_path: String,
     message: String,
     stage_all: Option<bool>,
 ) -> Result<String, String> {
     let trimmed = message.trim();
     if trimmed.is_empty() {
-        return Err("Commit message cannot be empty".to_string());
+        return Err("Сообщение коммита не может быть пустым".to_string());
     }
+
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
 
     if stage_all.unwrap_or(false) {
-        git_stage_all(root_path.clone())?;
+        let add_out = run_git_with_app(Some(&app), &repo_root, &["add", "-A"])?;
+        if !add_out.success {
+            let stderr = String::from_utf8_lossy(&add_out.stderr);
+            let stdout = String::from_utf8_lossy(&add_out.stdout);
+            return Err(format!("git add failed: {stderr}\n{stdout}").trim().to_string());
+        }
+    } else {
+        // If nothing is staged yet, auto-stage all modified/untracked changes so user clicks always commit cleanly
+        let has_staged = run_git_with_app(Some(&app), &repo_root, &["diff", "--cached", "--quiet"])
+            .map(|o| !o.success)
+            .unwrap_or(false);
+        let has_untracked_staged = !has_staged
+            && run_git_with_app(Some(&app), &repo_root, &["status", "--porcelain=v1", "-z"])
+                .map(|o| {
+                    o.stdout
+                        .split(|&b| b == 0)
+                        .any(|rec| rec.len() >= 4 && rec[0] != b' ' && rec[0] != b'?')
+                })
+                .unwrap_or(false);
+        if !has_staged && !has_untracked_staged {
+            let _ = run_git_with_app(Some(&app), &repo_root, &["add", "-A"]);
+        }
     }
 
-    let has_name = run_git(&root_path, &["config", "--get", "user.name"])
-        .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+    let has_name = run_git_with_app(Some(&app), &repo_root, &["config", "--get", "user.name"])
+        .map(|o| o.success && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
         .unwrap_or(false);
-    let has_email = run_git(&root_path, &["config", "--get", "user.email"])
-        .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+    let has_email = run_git_with_app(Some(&app), &repo_root, &["config", "--get", "user.email"])
+        .map(|o| o.success && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
         .unwrap_or(false);
+
+    let gh_auth = github_state.load_or_read(&app);
+    let fallback_name = gh_auth
+        .as_ref()
+        .map(|a| a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| a.username.clone()))
+        .unwrap_or_else(|| "Velox Developer".to_string());
+    let fallback_email = gh_auth
+        .as_ref()
+        .map(|a| format!("{}@users.noreply.github.com", a.username.trim()))
+        .unwrap_or_else(|| "developer@velox.local".to_string());
+
+    let name_cfg = format!("user.name={fallback_name}");
+    let email_cfg = format!("user.email={fallback_email}");
 
     let mut args: Vec<&str> = Vec::new();
     if !has_name {
         args.push("-c");
-        args.push("user.name=Velox Developer");
+        args.push(&name_cfg);
     }
     if !has_email {
         args.push("-c");
-        args.push("user.email=developer@velox.local");
+        args.push(&email_cfg);
     }
     args.push("commit");
     args.push("-m");
     args.push(trimmed);
 
-    let out = run_git(&root_path, &args)?;
-    if !out.status.success() {
+    let out = run_git_with_app(Some(&app), &repo_root, &args)?;
+    if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        return Err(format!("{stderr}\n{stdout}").trim().to_string());
+        let combined = format!("{stderr}\n{stdout}").trim().to_string();
+        if combined.contains("nothing to commit") || combined.contains("no changes added") {
+            return Err("Нет изменений для коммита (убедитесь, что изменённые файлы сохранены).".to_string());
+        }
+        return Err(combined);
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let summary = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok(if summary.is_empty() {
+        "Committed cleanly.".to_string()
+    } else {
+        summary
+    })
 }
 
 #[tauri::command]
-pub fn git_init(root_path: String) -> Result<String, String> {
-    let out = run_git(&root_path, &["init", "-b", "main"]).or_else(|_| run_git(&root_path, &["init"]))?;
-    if !out.status.success() {
-        let fallback = run_git(&root_path, &["init"])?;
-        if !fallback.status.success() {
+pub fn git_init(app: AppHandle, root_path: String) -> Result<String, String> {
+    let out = run_git_with_app(Some(&app), &root_path, &["init", "-b", "main"])
+        .or_else(|_| run_git_with_app(Some(&app), &root_path, &["init"]))?;
+    if !out.success {
+        let fallback = run_git_with_app(Some(&app), &root_path, &["init"])?;
+        if !fallback.success {
             let stderr = String::from_utf8_lossy(&fallback.stderr);
             let stdout = String::from_utf8_lossy(&fallback.stdout);
             return Err(format!("{stderr}\n{stdout}").trim().to_string());
@@ -287,9 +405,19 @@ pub fn git_init(root_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn git_pull(root_path: String) -> Result<String, String> {
-    let out = run_git(&root_path, &["pull"])?;
-    if !out.status.success() {
+pub fn git_pull(
+    app: AppHandle,
+    github_state: State<'_, GithubState>,
+    root_path: String,
+) -> Result<String, String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let tok = github_state.load_or_read(&app).map(|a| a.token);
+    let auth_args = git_auth_args(tok.as_deref());
+    let mut full_args: Vec<&str> = auth_args.iter().map(|s| s.as_str()).collect();
+    full_args.push("pull");
+
+    let out = run_git_with_app(Some(&app), &repo_root, &full_args)?;
+    if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
         return Err(format!("{stderr}\n{stdout}").trim().to_string());
@@ -298,9 +426,20 @@ pub fn git_pull(root_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn git_push(root_path: String) -> Result<String, String> {
-    let out = run_git(&root_path, &["push"])?;
-    if out.status.success() {
+pub fn git_push(
+    app: AppHandle,
+    github_state: State<'_, GithubState>,
+    root_path: String,
+) -> Result<String, String> {
+    let repo_root = resolve_repo_root(Some(&app), &root_path);
+    let tok = github_state.load_or_read(&app).map(|a| a.token);
+    let auth_args = git_auth_args(tok.as_deref());
+
+    let mut full_args: Vec<&str> = auth_args.iter().map(|s| s.as_str()).collect();
+    full_args.push("push");
+
+    let out = run_git_with_app(Some(&app), &repo_root, &full_args)?;
+    if out.success {
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Ok(if stdout.is_empty() { stderr } else { stdout });
@@ -309,9 +448,11 @@ pub fn git_push(root_path: String) -> Result<String, String> {
     if stderr_initial.contains("has no upstream branch")
         || stderr_initial.contains("set-upstream")
     {
-        let branch = current_branch_name(&root_path);
-        let retry = run_git(&root_path, &["push", "-u", "origin", &branch])?;
-        if retry.status.success() {
+        let branch = current_branch_name(Some(&app), &repo_root);
+        let mut retry_args: Vec<&str> = auth_args.iter().map(|s| s.as_str()).collect();
+        retry_args.extend(["push", "-u", "origin", &branch]);
+        let retry = run_git_with_app(Some(&app), &repo_root, &retry_args)?;
+        if retry.success {
             let stdout = String::from_utf8_lossy(&retry.stdout).trim().to_string();
             let stderr = String::from_utf8_lossy(&retry.stderr).trim().to_string();
             return Ok(if stdout.is_empty() { stderr } else { stdout });

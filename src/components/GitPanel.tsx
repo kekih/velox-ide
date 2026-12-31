@@ -9,6 +9,8 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
+  UploadCloud,
 } from "lucide-react";
 import { gitApi } from "../api/tauri";
 import type { GitFileStatus, GitStatusSummary, UiLanguage } from "../types";
@@ -18,7 +20,9 @@ interface GitPanelProps {
   workspacePath: string | null;
   gitStatus: GitStatusSummary | null;
   gitError?: string | null;
+  dirtyTabsCount?: number;
   language: UiLanguage;
+  onSaveAllDirty?: () => Promise<number>;
   onRefresh: () => void;
   onOpenDiff: (filePath: string, staged: boolean) => void;
   onNotify: (msg: string) => void;
@@ -28,7 +32,9 @@ export function GitPanel({
   workspacePath,
   gitStatus,
   gitError,
+  dirtyTabsCount = 0,
   language,
+  onSaveAllDirty,
   onRefresh,
   onOpenDiff,
   onNotify,
@@ -36,15 +42,19 @@ export function GitPanel({
   const s = getStrings(language);
   const isRu = language === "ru";
   const [commitMessage, setCommitMessage] = useState("");
+  const [stageAllOnCommit, setStageAllOnCommit] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
 
   const stagedFiles = (gitStatus?.files ?? []).filter((f) => f.staged);
   const unstagedFiles = (gitStatus?.files ?? []).filter((f) => f.unstaged);
   const totalChanges = stagedFiles.length + unstagedFiles.length;
+  const effectiveChanges = totalChanges + dirtyTabsCount;
 
   const runAction = async (fn: () => Promise<unknown>, successMsg?: string) => {
     setBusy(true);
+    setActionError(null);
     try {
       const res = await fn();
       if (successMsg) {
@@ -54,27 +64,67 @@ export function GitPanel({
       }
       onRefresh();
     } catch (err) {
-      onNotify(String(err));
+      const msg = String(err);
+      setActionError(msg);
+      onNotify(msg);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCommit = async () => {
+  const handleCommit = async (andPush = false) => {
     if (!workspacePath) return;
     if (!commitMessage.trim()) {
-      onNotify(isRu ? "Введите сообщение коммита." : "Enter a commit message first.");
+      const msg = isRu ? "Введите сообщение коммита." : "Enter a commit message first.";
+      setActionError(msg);
+      onNotify(msg);
       return;
     }
-    const autoStageAll = stagedFiles.length === 0 && unstagedFiles.length > 0;
     setBusy(true);
+    setActionError(null);
     try {
-      await gitApi.commit(workspacePath, commitMessage, autoStageAll);
+      // Save any open dirty editor tabs first so typed edits are included in the commit
+      if (dirtyTabsCount > 0 && onSaveAllDirty) {
+        await onSaveAllDirty();
+      }
+      const shouldStageAll =
+        stageAllOnCommit || stagedFiles.length === 0;
+      await gitApi.commit(workspacePath, commitMessage.trim(), shouldStageAll);
       setCommitMessage("");
-      onNotify(isRu ? "Изменения успешно закоммичены." : "Changes committed.");
+      if (andPush) {
+        await gitApi.push(workspacePath);
+        onNotify(
+          isRu
+            ? "Изменения закоммичены и отправлены (Push)."
+            : "Committed & pushed changes."
+        );
+      } else {
+        onNotify(isRu ? "Изменения успешно закоммичены." : "Changes committed.");
+      }
       onRefresh();
     } catch (err) {
-      onNotify(String(err));
+      const msg = String(err);
+      setActionError(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStageAll = async () => {
+    if (!workspacePath) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      if (dirtyTabsCount > 0 && onSaveAllDirty) {
+        await onSaveAllDirty();
+      }
+      await gitApi.stageAll(workspacePath);
+      onRefresh();
+    } catch (err) {
+      const msg = String(err);
+      setActionError(msg);
+      onNotify(msg);
     } finally {
       setBusy(false);
     }
@@ -97,9 +147,7 @@ export function GitPanel({
                   className="icon-btn"
                   title={isRu ? "Pull (скачать с сервера)" : "Git Pull"}
                   disabled={busy}
-                  onClick={() =>
-                    runAction(() => gitApi.pull(workspacePath))
-                  }
+                  onClick={() => runAction(() => gitApi.pull(workspacePath))}
                 >
                   <ArrowDown size={14} />
                 </button>
@@ -107,9 +155,7 @@ export function GitPanel({
                   className="icon-btn"
                   title={isRu ? "Push (отправить на сервер)" : "Git Push"}
                   disabled={busy}
-                  onClick={() =>
-                    runAction(() => gitApi.push(workspacePath))
-                  }
+                  onClick={() => runAction(() => gitApi.push(workspacePath))}
                 >
                   <ArrowUp size={14} />
                 </button>
@@ -118,10 +164,8 @@ export function GitPanel({
             <button
               className="icon-btn"
               title={s.stageAll}
-              disabled={busy || unstagedFiles.length === 0}
-              onClick={() =>
-                workspacePath && runAction(() => gitApi.stageAll(workspacePath))
-              }
+              disabled={busy || (unstagedFiles.length === 0 && dirtyTabsCount === 0)}
+              onClick={() => void handleStageAll()}
             >
               <Plus size={14} />
             </button>
@@ -129,7 +173,10 @@ export function GitPanel({
               className="icon-btn"
               title={s.refresh}
               disabled={busy}
-              onClick={onRefresh}
+              onClick={() => {
+                setActionError(null);
+                onRefresh();
+              }}
             >
               <RefreshCw size={14} />
             </button>
@@ -137,9 +184,9 @@ export function GitPanel({
         )}
       </div>
 
-      {gitError && (
+      {(gitError || actionError) && (
         <div className="git-error-banner">
-          {gitError}
+          {actionError || gitError}
         </div>
       )}
 
@@ -172,36 +219,112 @@ export function GitPanel({
             <span>{gitStatus.branch || "HEAD"}</span>
           </div>
 
+          {dirtyTabsCount > 0 && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "5px 8px",
+                margin: "0 8px 6px",
+                borderRadius: 6,
+                fontSize: 11,
+                background: "rgba(245, 158, 11, 0.12)",
+                border: "1px solid rgba(245, 158, 11, 0.35)",
+                color: "#fbbf24",
+              }}
+            >
+              <span>
+                {isRu
+                  ? `Не сохранено вкладок: ${dirtyTabsCount}`
+                  : `Unsaved tabs: ${dirtyTabsCount}`}
+              </span>
+              {onSaveAllDirty && (
+                <button
+                  type="button"
+                  className="secondary-btn mini"
+                  disabled={busy}
+                  onClick={() =>
+                    void onSaveAllDirty().then(() => onRefresh())
+                  }
+                >
+                  <Save size={11} />
+                  <span>{isRu ? "Сохранить" : "Save All"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="git-commit-box">
             <textarea
               className="git-commit-input"
               rows={3}
               placeholder={s.commitPlaceholder}
               value={commitMessage}
-              onChange={(e) => setCommitMessage(e.target.value)}
+              onChange={(e) => {
+                setCommitMessage(e.target.value);
+                if (actionError) setActionError(null);
+              }}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                   e.preventDefault();
-                  void handleCommit();
+                  void handleCommit(false);
                 }
               }}
             />
-            <button
-              className="primary-btn full-width"
-              disabled={busy || totalChanges === 0}
-              onClick={handleCommit}
+
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 11,
+                color: "var(--text-secondary)",
+                marginBottom: 6,
+                cursor: "pointer",
+              }}
             >
-              <Check size={14} />
+              <input
+                type="checkbox"
+                checked={stageAllOnCommit}
+                onChange={(e) => setStageAllOnCommit(e.target.checked)}
+              />
               <span>
-                {stagedFiles.length > 0
-                  ? `${s.commitBtn} (${stagedFiles.length})`
-                  : unstagedFiles.length > 0
-                  ? isRu
-                    ? `${s.commitBtn} (все ${unstagedFiles.length})`
-                    : `${s.commitBtn} (All ${unstagedFiles.length})`
-                  : `${s.commitBtn} (0)`}
+                {isRu
+                  ? "Включать все изменения (авто-индекс)"
+                  : "Auto-stage all changes"}
               </span>
-            </button>
+            </label>
+
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                className="primary-btn"
+                style={{ flex: 1, justifyContent: "center" }}
+                disabled={busy || effectiveChanges === 0}
+                onClick={() => void handleCommit(false)}
+              >
+                <Check size={14} />
+                <span>
+                  {stagedFiles.length > 0 && !stageAllOnCommit
+                    ? `${s.commitBtn} (${stagedFiles.length})`
+                    : effectiveChanges > 0
+                    ? isRu
+                      ? `${s.commitBtn} (${effectiveChanges})`
+                      : `${s.commitBtn} (${effectiveChanges})`
+                    : `${s.commitBtn} (0)`}
+                </span>
+              </button>
+              <button
+                className="secondary-btn"
+                title={isRu ? "Закоммитить и сразу Push" : "Commit & Push"}
+                disabled={busy || effectiveChanges === 0}
+                onClick={() => void handleCommit(true)}
+              >
+                <UploadCloud size={14} />
+                <span>Push</span>
+              </button>
+            </div>
           </div>
 
           <div className="git-lists-scroll">
@@ -259,7 +382,12 @@ export function GitPanel({
                       <>
                         <button
                           className="icon-mini-btn"
-                          style={{ color: "#f87171", width: "auto", padding: "0 5px", fontSize: "10px" }}
+                          style={{
+                            color: "#f87171",
+                            width: "auto",
+                            padding: "0 5px",
+                            fontSize: "10px",
+                          }}
                           title={isRu ? "Подтвердить откат" : "Confirm Discard"}
                           onClick={(e) => {
                             e.stopPropagation();

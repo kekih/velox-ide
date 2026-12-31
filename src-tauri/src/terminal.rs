@@ -259,21 +259,36 @@ mod desktop_pty {
 mod android_shell {
     use serde::Serialize;
     use std::collections::HashMap;
-    use std::fs;
+    use std::ffi::CStr;
+    use std::fs::{self, File};
+    use std::io::{Read, Write};
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Child, Command};
     use std::sync::{Arc, Mutex};
     use tauri::{AppHandle, Emitter, Manager, State};
 
-    struct AndroidSession {
+    struct AndroidPtySession {
+        writer: File,
+        child: Child,
+    }
+
+    struct AndroidFallbackSession {
         cwd: PathBuf,
+        linux_cwd: String,
         line_buf: String,
         app: AppHandle,
         linux_mode: bool,
     }
 
+    enum SessionKind {
+        Pty(AndroidPtySession),
+        Fallback(AndroidFallbackSession),
+    }
+
     pub struct PtyState {
-        sessions: Arc<Mutex<HashMap<String, AndroidSession>>>,
+        sessions: Arc<Mutex<HashMap<String, SessionKind>>>,
     }
 
     impl PtyState {
@@ -307,20 +322,232 @@ mod android_shell {
         );
     }
 
-    fn prompt_str(session: &AndroidSession) -> String {
-        let name = session
-            .cwd
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("velox");
-        if session.linux_mode {
-            format!("\r\n\x1b[32mlinux\x1b[0m:\x1b[33m{name}\x1b[0m# ")
+    fn flush_valid_utf8(pending: &mut Vec<u8>) -> String {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                let out = valid.to_string();
+                pending.clear();
+                out
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                let valid_str = String::from_utf8_lossy(&pending[..valid_up_to]).into_owned();
+                if let Some(error_len) = err.error_len() {
+                    let mut out = valid_str;
+                    out.push('\u{FFFD}');
+                    pending.drain(..valid_up_to + error_len);
+                    out.push_str(&flush_valid_utf8(pending));
+                    out
+                } else {
+                    pending.drain(..valid_up_to);
+                    valid_str
+                }
+            }
+        }
+    }
+
+    fn normalize_linux_path(base: &str, arg: &str) -> String {
+        let combined = if arg.starts_with('/') {
+            arg.to_string()
+        } else if base == "/" {
+            format!("/{arg}")
         } else {
+            format!("{}/{}", base.trim_end_matches('/'), arg)
+        };
+        let mut stack: Vec<&str> = Vec::new();
+        for seg in combined.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    stack.pop();
+                }
+                s => stack.push(s),
+            }
+        }
+        if stack.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", stack.join("/"))
+        }
+    }
+
+    fn prompt_str(session: &AndroidFallbackSession) -> String {
+        if session.linux_mode {
+            format!("\r\n\x1b[32mlinux\x1b[0m:\x1b[33m{}\x1b[0m# ", session.linux_cwd)
+        } else {
+            let name = session
+                .cwd
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("velox");
             format!("\r\n\x1b[36mvelox\x1b[0m:\x1b[33m{name}\x1b[0m$ ")
         }
     }
 
-    fn run_in_linux(session: &AndroidSession, id: &str, command: &str) {
+    fn try_spawn_linux_pty(
+        app: &AppHandle,
+        id: &str,
+        workspace_cwd: Option<&str>,
+        cols: u16,
+        rows: u16,
+        sessions_ref: Arc<Mutex<HashMap<String, SessionKind>>>,
+    ) -> Result<AndroidPtySession, String> {
+        let linux_state = app.state::<crate::linux::LinuxState>();
+        let proxy_state = app.state::<crate::proxy::ProxyState>();
+        let cfg = linux_state.get_config_loaded(app);
+
+        let mut cmd = crate::linux::build_interactive_proot_command(
+            app,
+            &cfg,
+            &proxy_state,
+            workspace_cwd,
+        )?;
+
+        unsafe {
+            let master_fd = libc::open(
+                b"/dev/ptmx\0".as_ptr() as *const libc::c_char,
+                libc::O_RDWR | libc::O_NOCTTY,
+            );
+            if master_fd < 0 {
+                return Err(format!("open /dev/ptmx failed: {}", std::io::Error::last_os_error()));
+            }
+            let _ = libc::fcntl(master_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+
+            if libc::grantpt(master_fd) != 0 || libc::unlockpt(master_fd) != 0 {
+                let err = std::io::Error::last_os_error();
+                libc::close(master_fd);
+                return Err(format!("grantpt/unlockpt failed: {err}"));
+            }
+
+            let name_ptr = libc::ptsname(master_fd);
+            if name_ptr.is_null() {
+                let err = std::io::Error::last_os_error();
+                libc::close(master_fd);
+                return Err(format!("ptsname failed: {err}"));
+            }
+            let slave_cstr = CStr::from_ptr(name_ptr).to_owned();
+            let slave_fd = libc::open(slave_cstr.as_ptr(), libc::O_RDWR);
+            if slave_fd < 0 {
+                let err = std::io::Error::last_os_error();
+                libc::close(master_fd);
+                return Err(format!("open slave pts failed: {err}"));
+            }
+
+            let ws = libc::winsize {
+                ws_row: rows.max(4),
+                ws_col: cols.max(10),
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            let _ = libc::ioctl(master_fd, libc::TIOCSWINSZ as _, &ws);
+
+            cmd.pre_exec(move || {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let _ = libc::ioctl(slave_fd, libc::TIOCSCTTY as _, 0);
+                if libc::dup2(slave_fd, 0) < 0
+                    || libc::dup2(slave_fd, 1) < 0
+                    || libc::dup2(slave_fd, 2) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if slave_fd > 2 {
+                    let _ = libc::close(slave_fd);
+                }
+                Ok(())
+            });
+
+            let child = match cmd.spawn() {
+                Ok(c) => {
+                    let _ = libc::close(slave_fd);
+                    c
+                }
+                Err(e) => {
+                    let _ = libc::close(slave_fd);
+                    let _ = libc::close(master_fd);
+                    return Err(format!("Failed spawning Linux PTY: {e}"));
+                }
+            };
+
+            let read_fd = libc::dup(master_fd);
+            if read_fd < 0 {
+                let err = std::io::Error::last_os_error();
+                let _ = libc::close(master_fd);
+                return Err(format!("dup master_fd failed: {err}"));
+            }
+
+            let writer = File::from_raw_fd(master_fd);
+            let mut reader = File::from_raw_fd(read_fd);
+            let app_clone = app.clone();
+            let id_clone = id.to_string();
+
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let mut pending = Vec::new();
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            pending.extend_from_slice(&buf[..n]);
+                            let text = flush_valid_utf8(&mut pending);
+                            if !text.is_empty() {
+                                emit_out(&app_clone, &id_clone, text);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if !pending.is_empty() {
+                    let text = String::from_utf8_lossy(&pending).into_owned();
+                    emit_out(&app_clone, &id_clone, text);
+                }
+                if let Ok(mut map) = sessions_ref.lock() {
+                    map.remove(&id_clone);
+                }
+                let _ = app_clone.emit("pty-exit", PtyExitPayload { id: id_clone });
+            });
+
+            Ok(AndroidPtySession { writer, child })
+        }
+    }
+
+    fn run_in_linux(session: &mut AndroidFallbackSession, id: &str, command: &str) {
+        let trimmed = command.trim();
+        if trimmed == "cd" || trimmed == "cd ~" {
+            session.linux_cwd = "/root".to_string();
+            return;
+        }
+        if let Some(target) = trimmed.strip_prefix("cd ") {
+            let next_path = normalize_linux_path(&session.linux_cwd, target.trim());
+            let linux_state = session.app.state::<crate::linux::LinuxState>();
+            let proxy_state = session.app.state::<crate::proxy::ProxyState>();
+            match crate::linux::exec_in_container_sync(
+                &session.app,
+                &linux_state,
+                &proxy_state,
+                &format!("cd '{}' && pwd", next_path.replace('\'', "'\\''")),
+                Some(session.linux_cwd.clone()),
+                Some(session.cwd.to_string_lossy().to_string()),
+            ) {
+                Ok(res) if res.exit_code == 0 => {
+                    let resolved = res.stdout.trim();
+                    if !resolved.is_empty() {
+                        session.linux_cwd = resolved.to_string();
+                    } else {
+                        session.linux_cwd = next_path;
+                    }
+                }
+                Ok(res) => {
+                    emit_out(&session.app, id, format!("\r\n\x1b[31mcd: {}\x1b[0m\r\n", res.stderr.trim()));
+                }
+                Err(e) => {
+                    emit_out(&session.app, id, format!("\r\n\x1b[31m{e}\x1b[0m\r\n"));
+                }
+            }
+            return;
+        }
+
         let linux_state = session.app.state::<crate::linux::LinuxState>();
         let proxy_state = session.app.state::<crate::proxy::ProxyState>();
         match crate::linux::exec_in_container_sync(
@@ -328,7 +555,7 @@ mod android_shell {
             &linux_state,
             &proxy_state,
             command,
-            None,
+            Some(session.linux_cwd.clone()),
             Some(session.cwd.to_string_lossy().to_string()),
         ) {
             Ok(res) => {
@@ -342,12 +569,16 @@ mod android_shell {
                 }
             }
             Err(e) => {
-                emit_out(&session.app, id, format!("\r\n\x1b[31mLinux container error: {e}\x1b[0m\r\n"));
+                emit_out(
+                    &session.app,
+                    id,
+                    format!("\r\n\x1b[31mLinux container error: {e}\x1b[0m\r\n"),
+                );
             }
         }
     }
 
-    fn run_android_command(session: &mut AndroidSession, id: &str, raw_cmd: &str) {
+    fn run_android_command(session: &mut AndroidFallbackSession, id: &str, raw_cmd: &str) {
         let trimmed = raw_cmd.trim();
         if trimmed.is_empty() {
             return;
@@ -356,6 +587,10 @@ mod android_shell {
             if trimmed == "exit" || trimmed == "logout" {
                 session.linux_mode = false;
                 emit_out(&session.app, id, "\r\nExited Linux container shell.\r\n".to_string());
+                return;
+            }
+            if trimmed == "clear" {
+                emit_out(&session.app, id, "\x1b[2J\x1b[H".to_string());
                 return;
             }
             run_in_linux(session, id, trimmed);
@@ -383,7 +618,7 @@ mod android_shell {
                 emit_out(
                     &session.app,
                     id,
-                    "\r\nVelox Android 15 Shell (+ Debian/Ubuntu Linux Container)\r\nBuilt-ins: help, pwd, cd, ls, cat, mkdir, touch, rm, echo, clear, uname\r\nLinux: type 'linux' to enter Debian/Ubuntu shell or 'linux <cmd>' to run a command inside Linux.\r\n".to_string(),
+                    "\r\nVelox Android 15 Shell (+ Debian/Ubuntu Linux Container)\r\nBuilt-ins: help, pwd, cd, ls, cat, mkdir, touch, rm, echo, clear, uname\r\nLinux: type 'linux' or click '+ Linux' for full interactive Debian/Ubuntu shell.\r\n".to_string(),
                 );
             }
             "clear" => {
@@ -518,11 +753,12 @@ mod android_shell {
         state: State<'_, PtyState>,
         id: String,
         cwd: Option<String>,
-        _cols: u16,
-        _rows: u16,
+        cols: u16,
+        rows: u16,
         shell_override: Option<String>,
     ) -> Result<(), String> {
         let resolved_cwd = cwd
+            .clone()
             .map(PathBuf::from)
             .filter(|p| p.exists())
             .or_else(|| app.path().app_data_dir().ok())
@@ -533,18 +769,52 @@ mod android_shell {
             .map(|s| s.trim().eq_ignore_ascii_case("linux"))
             .unwrap_or(false);
 
-        let session = AndroidSession {
+        if use_linux {
+            let ws_str = resolved_cwd.to_string_lossy().to_string();
+            match try_spawn_linux_pty(
+                &app,
+                &id,
+                Some(&ws_str),
+                cols,
+                rows,
+                Arc::clone(&state.sessions),
+            ) {
+                Ok(pty_sess) => {
+                    let mut sessions = state
+                        .sessions
+                        .lock()
+                        .map_err(|_| "Terminal state lock poisoned".to_string())?;
+                    sessions.insert(id, SessionKind::Pty(pty_sess));
+                    return Ok(());
+                }
+                Err(pty_err) => {
+                    emit_out(
+                        &app,
+                        &id,
+                        format!(
+                            "\x1b[33m[Fallback line shell ({pty_err})]\x1b[0m\r\nVelox Linux Container Shell (type 'exit' to return)"
+                        ),
+                    );
+                }
+            }
+        }
+
+        let linux_cwd = if cwd.is_some() {
+            "/workspace".to_string()
+        } else {
+            "/root".to_string()
+        };
+
+        let session = AndroidFallbackSession {
             cwd: resolved_cwd,
+            linux_cwd,
             line_buf: String::new(),
             app: app.clone(),
             linux_mode: use_linux,
         };
 
         let welcome = if use_linux {
-            format!(
-                "Velox Linux Container Shell (type 'exit' to return){}",
-                prompt_str(&session)
-            )
+            prompt_str(&session)
         } else {
             format!(
                 "Velox Android 15 Shell (type 'help' or 'linux' for Debian/Ubuntu){}",
@@ -557,7 +827,7 @@ mod android_shell {
             .sessions
             .lock()
             .map_err(|_| "Terminal state lock poisoned".to_string())?;
-        sessions.insert(id, session);
+        sessions.insert(id, SessionKind::Fallback(session));
         Ok(())
     }
 
@@ -571,29 +841,41 @@ mod android_shell {
             .get_mut(&id)
             .ok_or_else(|| format!("Terminal session not found: {id}"))?;
 
-        for ch in data.chars() {
-            match ch {
-                '\r' | '\n' => {
-                    let line = std::mem::take(&mut session.line_buf);
-                    run_android_command(session, &id, &line);
-                    let p = prompt_str(session);
-                    emit_out(&session.app, &id, p);
-                }
-                '\x7f' | '\x08' => {
-                    if session.line_buf.pop().is_some() {
-                        emit_out(&session.app, &id, "\x08 \x08".to_string());
+        match session {
+            SessionKind::Pty(pty) => {
+                pty.writer
+                    .write_all(data.as_bytes())
+                    .map_err(|e| format!("Failed writing to Linux PTY: {e}"))?;
+                pty.writer
+                    .flush()
+                    .map_err(|e| format!("Failed flushing Linux PTY: {e}"))?;
+            }
+            SessionKind::Fallback(fb) => {
+                for ch in data.chars() {
+                    match ch {
+                        '\r' | '\n' => {
+                            let line = std::mem::take(&mut fb.line_buf);
+                            run_android_command(fb, &id, &line);
+                            let p = prompt_str(fb);
+                            emit_out(&fb.app, &id, p);
+                        }
+                        '\x7f' | '\x08' => {
+                            if fb.line_buf.pop().is_some() {
+                                emit_out(&fb.app, &id, "\x08 \x08".to_string());
+                            }
+                        }
+                        '\x03' => {
+                            fb.line_buf.clear();
+                            let p = format!("^C{}", prompt_str(fb));
+                            emit_out(&fb.app, &id, p);
+                        }
+                        c if !c.is_control() => {
+                            fb.line_buf.push(c);
+                            emit_out(&fb.app, &id, c.to_string());
+                        }
+                        _ => {}
                     }
                 }
-                '\x03' => {
-                    session.line_buf.clear();
-                    let p = format!("^C{}", prompt_str(session));
-                    emit_out(&session.app, &id, p);
-                }
-                c if !c.is_control() => {
-                    session.line_buf.push(c);
-                    emit_out(&session.app, &id, c.to_string());
-                }
-                _ => {}
             }
         }
         Ok(())
@@ -601,11 +883,26 @@ mod android_shell {
 
     #[tauri::command]
     pub fn pty_resize(
-        _state: State<'_, PtyState>,
-        _id: String,
-        _cols: u16,
-        _rows: u16,
+        state: State<'_, PtyState>,
+        id: String,
+        cols: u16,
+        rows: u16,
     ) -> Result<(), String> {
+        let sessions = state
+            .sessions
+            .lock()
+            .map_err(|_| "Terminal state lock poisoned".to_string())?;
+        if let Some(SessionKind::Pty(pty)) = sessions.get(&id) {
+            let ws = libc::winsize {
+                ws_row: rows.max(2),
+                ws_col: cols.max(5),
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            unsafe {
+                let _ = libc::ioctl(pty.writer.as_raw_fd(), libc::TIOCSWINSZ as _, &ws);
+            }
+        }
         Ok(())
     }
 
@@ -615,8 +912,16 @@ mod android_shell {
             .sessions
             .lock()
             .map_err(|_| "Terminal state lock poisoned".to_string())?;
-        if let Some(session) = sessions.remove(&id) {
-            let _ = session.app.emit("pty-exit", PtyExitPayload { id });
+        if let Some(kind) = sessions.remove(&id) {
+            match kind {
+                SessionKind::Pty(mut pty) => {
+                    let _ = pty.child.kill();
+                    let _ = pty.child.wait();
+                }
+                SessionKind::Fallback(fb) => {
+                    let _ = fb.app.emit("pty-exit", PtyExitPayload { id });
+                }
+            }
         }
         Ok(())
     }

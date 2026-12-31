@@ -816,6 +816,33 @@ export interface LinuxStatus {
   config: LinuxConfig;
 }
 
+export interface LinuxRunningTask {
+  runId: string;
+  distro: string;
+  command: string;
+  startedAtSec: number;
+  detectedPort?: number | null;
+}
+
+export interface LinuxToolInfo {
+  name: string;
+  installed: boolean;
+  version?: string | null;
+}
+
+export interface LinuxDiagnostics {
+  distro: string;
+  prootReady: boolean;
+  rootfsReady: boolean;
+  kernelUname: string;
+  dnsOk: boolean;
+  internetOk: boolean;
+  internetMessage: string;
+  proxyActive?: string | null;
+  diskUsedMb: number;
+  tools: LinuxToolInfo[];
+}
+
 export interface LinuxInstallProgress {
   distro: string;
   stage: string;

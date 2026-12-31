@@ -638,9 +638,12 @@ export function App() {
   }, [workspacePath]);
 
   useEffect(() => {
-    if (sidebarOpen && sidebarView === "git") {
+    if (!sidebarOpen || sidebarView !== "git") return;
+    void refreshGit();
+    const timer = window.setInterval(() => {
       void refreshGit();
-    }
+    }, 2500);
+    return () => window.clearInterval(timer);
   }, [sidebarOpen, sidebarView, refreshGit]);
 
   useEffect(() => {
@@ -2848,6 +2851,14 @@ export function App() {
     [tabs, notify, refreshGit, workspacePath, settings.lspEnabled, collabSnapshot.mode]
   );
 
+  const saveAllDirtyTabs = useCallback(async (): Promise<number> => {
+    const dirtyFileTabs = tabs.filter((t) => t.kind === "file" && t.dirty);
+    for (const dt of dirtyFileTabs) {
+      await saveTab(dt.id);
+    }
+    return dirtyFileTabs.length;
+  }, [tabs, saveTab]);
+
   useEffect(() => {
     if (settings.autoSave !== "afterDelay") return;
     if (!activeTab || activeTab.kind !== "file" || !activeTab.dirty) return;
@@ -3377,7 +3388,9 @@ export function App() {
             workspacePath={workspacePath}
             gitStatus={gitStatus}
             gitError={gitError}
+            dirtyTabsCount={tabs.filter((t) => t.kind === "file" && t.dirty).length}
             language={settings.language}
+            onSaveAllDirty={saveAllDirtyTabs}
             onRefresh={() => void refreshGit()}
             onOpenDiff={(p, staged) => void openDiffTab(p, staged)}
             onNotify={notify}

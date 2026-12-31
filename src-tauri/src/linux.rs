@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::fs_ops::FileEntry;
@@ -105,9 +105,43 @@ pub struct LinuxExecResult {
     pub background: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinuxRunningTask {
+    pub run_id: String,
+    pub distro: String,
+    pub command: String,
+    pub started_at_sec: u64,
+    pub detected_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinuxToolInfo {
+    pub name: String,
+    pub installed: bool,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinuxDiagnostics {
+    pub distro: String,
+    pub proot_ready: bool,
+    pub rootfs_ready: bool,
+    pub kernel_uname: String,
+    pub dns_ok: bool,
+    pub internet_ok: bool,
+    pub internet_message: String,
+    pub proxy_active: Option<String>,
+    pub disk_used_mb: f64,
+    pub tools: Vec<LinuxToolInfo>,
+}
+
 pub struct LinuxState {
     config: Mutex<LinuxConfig>,
     running_children: Arc<Mutex<HashMap<String, Arc<Mutex<Option<Child>>>>>>,
+    running_tasks: Arc<Mutex<HashMap<String, LinuxRunningTask>>>,
     installing: AtomicBool,
 }
 
@@ -116,6 +150,7 @@ impl LinuxState {
         Self {
             config: Mutex::new(LinuxConfig::default()),
             running_children: Arc::new(Mutex::new(HashMap::new())),
+            running_tasks: Arc::new(Mutex::new(HashMap::new())),
             installing: AtomicBool::new(false),
         }
     }
@@ -133,6 +168,24 @@ impl LinuxState {
         }
         guard.clone()
     }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn detect_port_in_command(command: &str) -> Option<u16> {
+    for tok in command.split([' ', ':', '=', '\t', '"', '\'']) {
+        if let Ok(p) = tok.trim().parse::<u16>() {
+            if p >= 1024 {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 fn clean_distro_name(raw: &str) -> Result<String, String> {
@@ -157,11 +210,11 @@ fn config_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(linux_base_dir(app)?.join("linux_config.json"))
 }
 
-fn distro_rootfs_dir(app: &AppHandle, distro: &str) -> Result<PathBuf, String> {
+pub(crate) fn distro_rootfs_dir(app: &AppHandle, distro: &str) -> Result<PathBuf, String> {
     Ok(linux_base_dir(app)?.join(distro).join("rootfs"))
 }
 
-fn is_rootfs_installed(rootfs: &Path) -> bool {
+pub(crate) fn is_rootfs_installed(rootfs: &Path) -> bool {
     rootfs.join("bin").exists() && (rootfs.join("etc").exists() || rootfs.join("usr").exists())
 }
 
@@ -174,7 +227,7 @@ fn compute_dir_size_mb(path: &Path) -> f64 {
     let mut visited = 0usize;
     while let Some(dir) = stack.pop() {
         visited += 1;
-        if visited > 45_000 {
+        if visited > 60_000 {
             break;
         }
         if let Ok(entries) = fs::read_dir(&dir) {
@@ -193,7 +246,7 @@ fn compute_dir_size_mb(path: &Path) -> f64 {
     (total_bytes as f64) / (1024.0 * 1024.0)
 }
 
-fn resolve_proot_binaries(app: &AppHandle) -> (Option<String>, Option<String>) {
+pub(crate) fn resolve_proot_binaries(app: &AppHandle) -> (Option<String>, Option<String>) {
     let mut candidate_dirs: Vec<PathBuf> = Vec::new();
     if let Ok(data_dir) = app.path().app_data_dir() {
         for marker_name in ["velox_native_lib_dir.txt", "files/velox_native_lib_dir.txt"] {
@@ -319,8 +372,13 @@ fn apply_rootfs_config(
         "etc/apt/apt.conf.d",
         "etc/profile.d",
         "root",
+        "home",
+        "run",
         "tmp",
         "var/tmp",
+        "var/log",
+        "var/cache/apt/archives/partial",
+        "var/lib/apt/lists/partial",
         "workspace",
         "sdcard",
         "dev",
@@ -366,28 +424,64 @@ fn apply_rootfs_config(
         format!("127.0.0.1 localhost {hostname}\n::1 localhost ip6-localhost ip6-loopback\n"),
     );
 
-    // Group & passwd fallback sanity for Android PRoot fake-root
+    // Passwd / group / Android AID_INET socket permissions for PRoot fake-root
+    let etc_passwd = rootfs.join("etc/passwd");
+    if let Ok(mut p_txt) = fs::read_to_string(&etc_passwd) {
+        let mut changed = false;
+        if !p_txt.contains("_apt:") {
+            p_txt.push_str("\n_apt:x:100:65534::/nonexistent:/usr/sbin/nologin\n");
+            changed = true;
+        }
+        if !p_txt.contains("root:") {
+            p_txt.insert_str(0, "root:x:0:0:root:/root:/bin/bash\n");
+            changed = true;
+        }
+        if changed {
+            let _ = fs::write(&etc_passwd, p_txt);
+        }
+    }
     let etc_group = rootfs.join("etc/group");
-    if let Ok(g_txt) = fs::read_to_string(&etc_group) {
-        if !g_txt.contains("_apt:") {
-            let _ = fs::write(
-                &etc_group,
-                format!("{g_txt}\n_apt:x:100:\n"),
-            );
+    if let Ok(mut g_txt) = fs::read_to_string(&etc_group) {
+        let mut changed = false;
+        for line in [
+            "root:x:0:",
+            "_apt:x:100:",
+            "nogroup:x:65534:",
+            "aid_inet:x:3003:root,_apt",
+            "aid_net_raw:x:3004:root",
+            "aid_everybody:x:9997:root",
+        ] {
+            let key = line.split(':').next().unwrap_or("");
+            if !key.is_empty() && !g_txt.contains(&format!("{key}:")) {
+                if !g_txt.ends_with('\n') {
+                    g_txt.push('\n');
+                }
+                g_txt.push_str(line);
+                g_txt.push('\n');
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = fs::write(&etc_group, g_txt);
         }
     }
 
-    // APT sandbox fix for Android unrooted PRoot
+    // APT sandbox + retry + noninteractive settings for Android unrooted PRoot
     let _ = fs::write(
         rootfs.join("etc/apt/apt.conf.d/99velox-proot"),
-        "APT::Sandbox::User \"root\";\nAcquire::Retries \"3\";\n",
+        "APT::Sandbox::User \"root\";\nAcquire::Retries \"3\";\nDpkg::Options {\n   \"--force-confdef\";\n   \"--force-confold\";\n}\n",
     );
 
-    // Proxy environment + APT proxy
+    // Proxy environment + APT proxy + LAN bypass
     let proxy = effective_proxy_url(cfg, proxy_state);
     let apt_proxy_path = rootfs.join("etc/apt/apt.conf.d/99velox-proxy");
+    let no_proxy = if cfg.vpn_allow_lan {
+        "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    } else {
+        "localhost,127.0.0.1,::1"
+    };
     let mut env_script = String::from(
-        "#!/bin/sh\nexport HOME=/root\nexport TERM=xterm-256color\nexport LANG=C.UTF-8\n",
+        "#!/bin/sh\nexport HOME=/root\nexport TERM=xterm-256color\nexport LANG=C.UTF-8\nexport DEBIAN_FRONTEND=noninteractive\nexport TMPDIR=/tmp\n",
     );
     env_script.push_str(&format!(
         "export VELOX_DISTRO={distro}\nexport VELOX_VPN_MODE={}\nexport VELOX_VPN_MTU={}\n",
@@ -395,7 +489,7 @@ fn apply_rootfs_config(
     ));
     if let Some(ref p_url) = proxy {
         env_script.push_str(&format!(
-            "export http_proxy=\"{p_url}\"\nexport https_proxy=\"{p_url}\"\nexport all_proxy=\"{p_url}\"\nexport HTTP_PROXY=\"{p_url}\"\nexport HTTPS_PROXY=\"{p_url}\"\nexport ALL_PROXY=\"{p_url}\"\nexport NO_PROXY=\"localhost,127.0.0.1,::1\"\n"
+            "export http_proxy=\"{p_url}\"\nexport https_proxy=\"{p_url}\"\nexport all_proxy=\"{p_url}\"\nexport HTTP_PROXY=\"{p_url}\"\nexport HTTPS_PROXY=\"{p_url}\"\nexport ALL_PROXY=\"{p_url}\"\nexport NO_PROXY=\"{no_proxy}\"\nexport no_proxy=\"{no_proxy}\"\n"
         ));
         if p_url.starts_with("http://") || p_url.starts_with("https://") {
             let _ = fs::write(
@@ -422,17 +516,39 @@ fn apply_rootfs_config(
     let _ = fs::write(rootfs.join("root/.velox_env.sh"), &env_script);
     let _ = fs::write(rootfs.join("etc/profile.d/velox_proxy.sh"), &env_script);
 
+    // Friendly interactive bashrc
+    let bashrc_path = rootfs.join("root/.bashrc");
+    let bashrc_marker = "# velox-linux-env";
+    let existing_rc = fs::read_to_string(&bashrc_path).unwrap_or_default();
+    if !existing_rc.contains(bashrc_marker) {
+        let mut next_rc = existing_rc;
+        if !next_rc.is_empty() && !next_rc.ends_with('\n') {
+            next_rc.push('\n');
+        }
+        next_rc.push_str(&format!(
+            "{bashrc_marker}\n\
+             [ -f /root/.velox_env.sh ] && . /root/.velox_env.sh\n\
+             export PS1='\\[\\e[1;32m\\]{distro}\\[\\e[0m\\]:\\[\\e[1;34m\\]\\w\\[\\e[0m\\]# '\n\
+             alias ll='ls -alF'\n"
+        ));
+        let _ = fs::write(&bashrc_path, next_rc);
+    }
+
     // Optional APT mirror override
     if !cfg.apt_mirror.trim().is_empty() {
         let mirror = cfg.apt_mirror.trim().trim_end_matches('/');
         if distro == "ubuntu" {
             let list = format!(
-                "deb {mirror} noble main universe restricted multiverse\ndeb {mirror} noble-updates main universe restricted multiverse\ndeb {mirror} noble-security main universe restricted multiverse\n"
+                "deb {mirror} noble main universe restricted multiverse\n\
+                 deb {mirror} noble-updates main universe restricted multiverse\n\
+                 deb {mirror} noble-security main universe restricted multiverse\n"
             );
             let _ = fs::write(rootfs.join("etc/apt/sources.list"), list);
         } else {
             let list = format!(
-                "deb {mirror} bookworm main contrib non-free non-free-firmware\ndeb {mirror} bookworm-updates main contrib non-free non-free-firmware\ndeb {mirror} bookworm-security main contrib non-free non-free-firmware\n"
+                "deb {mirror} bookworm main contrib non-free non-free-firmware\n\
+                 deb {mirror} bookworm-updates main contrib non-free non-free-firmware\n\
+                 deb {mirror} bookworm-security main contrib non-free non-free-firmware\n"
             );
             let _ = fs::write(rootfs.join("etc/apt/sources.list"), list);
         }
@@ -460,18 +576,20 @@ fn emit_install_progress(app: &AppHandle, distro: &str, stage: &str, percent: u8
     );
 }
 
-async fn resolve_rootfs_url(
+async fn resolve_rootfs_candidates(
     client: &reqwest::Client,
     distro: &str,
     custom_url: Option<String>,
-) -> Result<(String, bool), String> {
+) -> Result<Vec<(String, bool)>, String> {
     if let Some(u) = custom_url {
         let t = u.trim().to_string();
         if !t.is_empty() {
             let is_xz = t.ends_with(".xz");
-            return Ok((t, is_xz));
+            return Ok(vec![(t, is_xz)]);
         }
     }
+
+    let mut candidates: Vec<(String, bool)> = Vec::new();
 
     if distro == "ubuntu" {
         let release_index_url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/";
@@ -487,56 +605,61 @@ async fn resolve_rootfs_url(
                         }
                     }
                     if let Some(filename) = best {
-                        return Ok((format!("{release_index_url}{filename}"), false));
+                        candidates.push((format!("{release_index_url}{filename}"), false));
                     }
                 }
             }
         }
     }
 
-    // Resolve via Linux Containers index-user (works reliably for both Debian 12 and Ubuntu 24.04 ARM64)
-    let target_prefix = if distro == "debian" {
-        "debian;bookworm;arm64;default;"
-    } else {
-        "ubuntu;noble;arm64;default;"
-    };
-    let meta_resp = client
+    // Resolve via Linux Containers index-user (official builds for Debian 12 / Ubuntu 24.04 ARM64)
+    if let Ok(meta_resp) = client
         .get("https://images.linuxcontainers.org/meta/1.0/index-user")
         .send()
         .await
-        .map_err(|e| format!("Failed fetching Linux image index: {e}"))?;
-    if !meta_resp.status().is_success() {
-        return Err(format!(
-            "Linux image index HTTP {}",
-            meta_resp.status()
-        ));
-    }
-    let meta_body = meta_resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed reading image index: {e}"))?;
-    let mut matched_path: Option<String> = None;
-    for line in meta_body.lines() {
-        if line.starts_with(target_prefix) {
-            let parts: Vec<&str> = line.split(';').collect();
-            if let Some(rel) = parts.last() {
-                let clean = rel.trim();
-                if !clean.is_empty() {
-                    matched_path = Some(clean.to_string());
+    {
+        if meta_resp.status().is_success() {
+            if let Ok(meta_body) = meta_resp.text().await {
+                let prefixes: &[&str] = if distro == "debian" {
+                    &["debian;bookworm;arm64;default;", "debian;trixie;arm64;default;"]
+                } else {
+                    &["ubuntu;noble;arm64;default;", "ubuntu;jammy;arm64;default;"]
+                };
+                for prefix in prefixes {
+                    let mut matched_path: Option<String> = None;
+                    for line in meta_body.lines() {
+                        if line.starts_with(prefix) {
+                            let parts: Vec<&str> = line.split(';').collect();
+                            if let Some(rel) = parts.last() {
+                                let clean = rel.trim();
+                                if !clean.is_empty() {
+                                    matched_path = Some(clean.to_string());
+                                }
+                            }
+                        }
+                    }
+                    if let Some(rel_path) = matched_path {
+                        let rel_slash = if rel_path.ends_with('/') {
+                            rel_path
+                        } else {
+                            format!("{rel_path}/")
+                        };
+                        candidates.push((
+                            format!("https://images.linuxcontainers.org{rel_slash}rootfs.tar.xz"),
+                            true,
+                        ));
+                    }
                 }
             }
         }
     }
-    let rel_path = matched_path.ok_or_else(|| {
-        format!("Could not locate ARM64 rootfs image for '{distro}' in image index")
-    })?;
-    let rel_slash = if rel_path.ends_with('/') {
-        rel_path
-    } else {
-        format!("{rel_path}/")
-    };
-    let full = format!("https://images.linuxcontainers.org{rel_slash}rootfs.tar.xz");
-    Ok((full, true))
+
+    if candidates.is_empty() {
+        return Err(format!(
+            "Could not resolve ARM64 rootfs mirror for '{distro}'. Check internet or IDE Proxy settings."
+        ));
+    }
+    Ok(candidates)
 }
 
 fn safe_join_rootfs(rootfs: &Path, entry_path: &Path) -> Option<PathBuf> {
@@ -689,70 +812,108 @@ pub async fn linux_install(
             &clean_distro,
             "resolve",
             5,
-            &format!("Resolving official ARM64 rootfs for {clean_distro}..."),
+            &format!("Resolving official ARM64 rootfs mirrors for {clean_distro}..."),
         );
 
         let client = proxy_state.build_client(ProxyScope::Always, Duration::from_secs(600))?;
-        let (url, is_xz) = resolve_rootfs_url(&client, &clean_distro, custom_url).await?;
+        let candidates = resolve_rootfs_candidates(&client, &clean_distro, custom_url).await?;
 
-        emit_install_progress(
-            &app,
-            &clean_distro,
-            "download",
-            12,
-            &format!("Downloading {url}..."),
-        );
+        let mut downloaded_archive: Option<(PathBuf, bool)> = None;
+        let mut last_dl_err = String::new();
 
-        let archive_ext = if is_xz { "tar.xz" } else { "tar.gz" };
-        let archive_path = tmp_dir.join(format!("{clean_distro}-rootfs.{archive_ext}"));
-        let resp = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("Download failed: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("Download failed HTTP {}", resp.status()));
-        }
+        for (idx, (url, is_xz)) in candidates.iter().enumerate() {
+            emit_install_progress(
+                &app,
+                &clean_distro,
+                "download",
+                10,
+                &format!("Downloading mirror {}/{}: {url}", idx + 1, candidates.len()),
+            );
 
-        let total_len = resp.content_length().unwrap_or(0);
-        let mut downloaded: u64 = 0;
-        let mut stream = resp.bytes_stream();
-        let mut file = BufWriter::new(
-            File::create(&archive_path).map_err(|e| format!("Failed creating archive file: {e}"))?,
-        );
+            let archive_ext = if *is_xz { "tar.xz" } else { "tar.gz" };
+            let archive_path = tmp_dir.join(format!("{clean_distro}-rootfs.{archive_ext}"));
+            let _ = fs::remove_file(&archive_path);
 
-        use futures_util::StreamExt;
-        let mut last_pct = 12u8;
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res.map_err(|e| format!("Download stream error: {e}"))?;
-            file.write_all(&chunk)
-                .map_err(|e| format!("Failed writing rootfs archive: {e}"))?;
-            downloaded += chunk.len() as u64;
-            if total_len > 0 {
-                let pct = 12 + ((downloaded * 48) / total_len) as u8;
-                if pct >= last_pct + 4 {
-                    last_pct = pct;
-                    let mb = (downloaded as f64) / (1024.0 * 1024.0);
-                    let total_mb = (total_len as f64) / (1024.0 * 1024.0);
-                    emit_install_progress(
-                        &app,
-                        &clean_distro,
-                        "download",
-                        pct.min(60),
-                        &format!("Downloaded {mb:.1} / {total_mb:.1} MB..."),
-                    );
+            let resp = match client
+                .get(url)
+                .header("User-Agent", "VeloxIDE/0.8 (LinuxSubsystem)")
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    last_dl_err = format!("HTTP {} from {url}", r.status());
+                    continue;
+                }
+                Err(e) => {
+                    last_dl_err = format!("Download error from {url}: {e}");
+                    continue;
+                }
+            };
+
+            let total_len = resp.content_length().unwrap_or(0);
+            let mut downloaded: u64 = 0;
+            let mut stream = resp.bytes_stream();
+            let mut file = BufWriter::new(
+                File::create(&archive_path)
+                    .map_err(|e| format!("Failed creating archive file: {e}"))?,
+            );
+
+            use futures_util::StreamExt;
+            let mut last_pct = 10u8;
+            let mut stream_failed = false;
+            while let Some(chunk_res) = stream.next().await {
+                match chunk_res {
+                    Ok(chunk) => {
+                        if let Err(e) = file.write_all(&chunk) {
+                            last_dl_err = format!("Write error: {e}");
+                            stream_failed = true;
+                            break;
+                        }
+                        downloaded += chunk.len() as u64;
+                        if total_len > 0 {
+                            let pct = 10 + ((downloaded * 50) / total_len) as u8;
+                            if pct >= last_pct + 4 {
+                                last_pct = pct;
+                                let mb = (downloaded as f64) / (1024.0 * 1024.0);
+                                let total_mb = (total_len as f64) / (1024.0 * 1024.0);
+                                emit_install_progress(
+                                    &app,
+                                    &clean_distro,
+                                    "download",
+                                    pct.min(60),
+                                    &format!("Downloaded {mb:.1} / {total_mb:.1} MB..."),
+                                );
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        last_dl_err = format!("Stream error from {url}: {e}");
+                        stream_failed = true;
+                        break;
+                    }
                 }
             }
+            if !stream_failed && file.flush().is_ok() && downloaded > 1_000_000 {
+                downloaded_archive = Some((archive_path, *is_xz));
+                break;
+            }
         }
-        file.flush().map_err(|e| format!("Flush error: {e}"))?;
-        drop(file);
+
+        let (archive_path, is_xz) = downloaded_archive.ok_or_else(|| {
+            if last_dl_err.is_empty() {
+                "Failed downloading rootfs archive".to_string()
+            } else {
+                last_dl_err
+            }
+        })?;
 
         emit_install_progress(
             &app,
             &clean_distro,
             "extract",
             64,
-            "Extracting rootfs filesystem...",
+            "Extracting rootfs filesystem (may take 30-90s)...",
         );
 
         if rootfs.exists() {
@@ -801,7 +962,7 @@ pub async fn linux_install(
             &clean_distro,
             "configure",
             92,
-            &format!("Configured {extracted_files} entries. Applying network, DNS & proxy settings..."),
+            &format!("Configured {extracted_files} entries. Applying network, DNS, proxy & bash setup..."),
         );
 
         let mut cfg = state.get_config_loaded(&app);
@@ -878,7 +1039,6 @@ pub async fn linux_save_config(
     cfg.distro = clean_distro_name(&cfg.distro).unwrap_or_else(|_| "ubuntu".to_string());
     save_config_inner(&app, &state, &proxy_state, &cfg)?;
 
-    // If a root password was specified and PRoot is ready, apply chpasswd inside container immediately
     if !cfg.root_password.is_empty() {
         if let Ok(rootfs) = distro_rootfs_dir(&app, &cfg.distro) {
             let (proot_opt, loader_opt) = resolve_proot_binaries(&app);
@@ -888,7 +1048,7 @@ pub async fn linux_save_config(
                     &app,
                     &state,
                     &proxy_state,
-                    &format!("echo 'root:{escaped}' | chpasswd"),
+                    &format!("echo 'root:{escaped}' | chpasswd 2>/dev/null || true"),
                     Some("/root".to_string()),
                     Some(cfg.distro.clone()),
                     None,
@@ -903,7 +1063,7 @@ pub async fn linux_save_config(
     Ok(build_status(&app, cfg))
 }
 
-fn prepare_proot_command(
+fn prepare_base_proot_args(
     app: &AppHandle,
     cfg: &LinuxConfig,
     proxy_state: &ProxyState,
@@ -911,10 +1071,9 @@ fn prepare_proot_command(
     rootfs: &Path,
     proot_path: &str,
     loader_path: Option<&str>,
-    command: &str,
     cwd: Option<&str>,
     workspace_path: Option<&str>,
-) -> Result<Command, String> {
+) -> Result<(Command, String), String> {
     let base_dir = linux_base_dir(app)?;
     let tmp_dir = base_dir.join("tmp");
     let shm_dir = base_dir.join("shm");
@@ -946,6 +1105,9 @@ fn prepare_proot_command(
         "-0",
         "--link2symlink",
         "--sysvipc",
+        "--kill-on-exit",
+        "-k",
+        "6.6.0-velox-arm64",
         "-r",
         &rootfs_str,
         "-w",
@@ -953,7 +1115,17 @@ fn prepare_proot_command(
         "-b",
         "/dev",
         "-b",
+        "/dev/urandom:/dev/random",
+        "-b",
         "/proc",
+        "-b",
+        "/proc/self/fd:/dev/fd",
+        "-b",
+        "/proc/self/fd/0:/dev/stdin",
+        "-b",
+        "/proc/self/fd/1:/dev/stdout",
+        "-b",
+        "/proc/self/fd/2:/dev/stderr",
         "-b",
         "/sys",
         "-b",
@@ -976,10 +1148,37 @@ fn prepare_proot_command(
     }
 
     let shell_bin = if rootfs.join("bin/bash").exists() && cfg.shell.contains("bash") {
-        "/bin/bash"
+        "/bin/bash".to_string()
     } else {
-        "/bin/sh"
+        "/bin/sh".to_string()
     };
+
+    Ok((cmd, shell_bin))
+}
+
+fn prepare_proot_command(
+    app: &AppHandle,
+    cfg: &LinuxConfig,
+    proxy_state: &ProxyState,
+    distro: &str,
+    rootfs: &Path,
+    proot_path: &str,
+    loader_path: Option<&str>,
+    command: &str,
+    cwd: Option<&str>,
+    workspace_path: Option<&str>,
+) -> Result<Command, String> {
+    let (mut cmd, shell_bin) = prepare_base_proot_args(
+        app,
+        cfg,
+        proxy_state,
+        distro,
+        rootfs,
+        proot_path,
+        loader_path,
+        cwd,
+        workspace_path,
+    )?;
 
     let wrapped = format!(
         "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; \
@@ -988,9 +1187,58 @@ fn prepare_proot_command(
          {command}"
     );
 
-    // Termux PRoot takes guest binary directly after PRoot options (no `--` separator)
-    cmd.args([shell_bin, "-c", &wrapped]);
+    cmd.args([&shell_bin, "-c", &wrapped]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(cmd)
+}
+
+pub(crate) fn build_interactive_proot_command(
+    app: &AppHandle,
+    cfg: &LinuxConfig,
+    proxy_state: &ProxyState,
+    workspace_path: Option<&str>,
+) -> Result<Command, String> {
+    let distro = clean_distro_name(&cfg.distro).unwrap_or_else(|_| "ubuntu".to_string());
+    let rootfs = distro_rootfs_dir(app, &distro)?;
+    if !is_rootfs_installed(&rootfs) {
+        return Err(format!(
+            "Linux container '{distro}' is not installed. Install it in Settings -> Linux first."
+        ));
+    }
+    let (proot_opt, loader_opt) = resolve_proot_binaries(app);
+    let proot_path = proot_opt.ok_or_else(|| {
+        "PRoot runtime (libproot.so) not found in nativeLibraryDir.".to_string()
+    })?;
+    let start_dir = if cfg.mount_workspace && workspace_path.is_some() {
+        "/workspace"
+    } else {
+        "/root"
+    };
+    let (mut cmd, shell_bin) = prepare_base_proot_args(
+        app,
+        cfg,
+        proxy_state,
+        &distro,
+        &rootfs,
+        &proot_path,
+        loader_opt.as_deref(),
+        Some(start_dir),
+        workspace_path,
+    )?;
+
+    cmd.env("HOME", "/root")
+        .env("TERM", "xterm-256color")
+        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    if shell_bin.ends_with("bash") {
+        cmd.args([
+            "/bin/bash",
+            "--rcfile",
+            "/root/.bashrc",
+            "-i",
+        ]);
+    } else {
+        cmd.args(["/bin/sh", "-i"]);
+    }
     Ok(cmd)
 }
 
@@ -1186,6 +1434,48 @@ pub fn exec_in_container_sync(
     )
 }
 
+pub(crate) fn exec_git_in_container_sync(
+    app: &AppHandle,
+    host_repo_root: &str,
+    git_args: &[&str],
+) -> Option<Result<(bool, Vec<u8>, Vec<u8>), String>> {
+    let linux_state = app.try_state::<LinuxState>()?;
+    let proxy_state = app.try_state::<ProxyState>()?;
+    let cfg = linux_state.get_config_loaded(app);
+    let distro = clean_distro_name(&cfg.distro).ok()?;
+    let rootfs = distro_rootfs_dir(app, &distro).ok()?;
+    if !is_rootfs_installed(&rootfs) || !rootfs.join("usr/bin/git").exists() {
+        return None;
+    }
+    let (proot_opt, loader_opt) = resolve_proot_binaries(app);
+    let proot_path = proot_opt?;
+
+    let mut cfg_mount = cfg.clone();
+    cfg_mount.mount_workspace = true;
+    let Ok(mut cmd) = prepare_base_proot_args(
+        app,
+        &cfg_mount,
+        &proxy_state,
+        &distro,
+        &rootfs,
+        &proot_path,
+        loader_opt.as_deref(),
+        Some("/workspace"),
+        Some(host_repo_root),
+    ) else {
+        return None;
+    };
+
+    cmd.args(["/usr/bin/git", "-c", "safe.directory=*", "-c", "core.quotepath=false"]);
+    cmd.args(git_args);
+
+    Some(
+        cmd.output()
+            .map(|o| (o.status.success(), o.stdout, o.stderr))
+            .map_err(|e| format!("Failed executing git inside Linux container: {e}")),
+    )
+}
+
 #[tauri::command]
 pub async fn linux_exec(
     app: AppHandle,
@@ -1250,7 +1540,21 @@ pub async fn linux_exec(
             let mut map = state.running_children.lock().unwrap_or_else(|e| e.into_inner());
             map.insert(run_id.clone(), Arc::clone(&child_arc));
         }
+        {
+            let mut tasks = state.running_tasks.lock().unwrap_or_else(|e| e.into_inner());
+            tasks.insert(
+                run_id.clone(),
+                LinuxRunningTask {
+                    run_id: run_id.clone(),
+                    distro: target_distro.clone(),
+                    command: command.clone(),
+                    started_at_sec: now_secs(),
+                    detected_port: detect_port_in_command(&command),
+                },
+            );
+        }
         let map_ref = Arc::clone(&state.running_children);
+        let tasks_ref = Arc::clone(&state.running_tasks);
         let app_clone = app.clone();
         let rid_clone = run_id.clone();
         std::thread::spawn(move || {
@@ -1274,9 +1578,8 @@ pub async fn linux_exec(
             if let Some(h) = h_err {
                 let _ = h.join();
             }
-            let _ = map_ref
-                .lock()
-                .map(|mut m| m.remove(&rid_clone));
+            let _ = map_ref.lock().map(|mut m| m.remove(&rid_clone));
+            let _ = tasks_ref.lock().map(|mut m| m.remove(&rid_clone));
             let _ = app_clone.emit(
                 "linux-exec-output",
                 LinuxExecOutputEvent {
@@ -1300,13 +1603,13 @@ pub async fn linux_exec(
     let cfg_clone = cfg.clone();
     let ide_proxy = proxy_state.get_config();
     let map_clone = Arc::clone(&state.running_children);
+    let tasks_clone = Arc::clone(&state.running_tasks);
     tauri::async_runtime::spawn_blocking(move || {
-        // Temporary local ProxyState wrapping current snapshot for sync helper
-        let snap_proxy = ProxyState::new();
-        snap_proxy.set_config(ide_proxy);
+        let snap_proxy = ProxyState::from_config(ide_proxy);
         let temp_state = LinuxState {
             config: Mutex::new(cfg_clone),
             running_children: map_clone,
+            running_tasks: tasks_clone,
             installing: AtomicBool::new(false),
         };
         run_proot_command_sync(
@@ -1332,6 +1635,10 @@ pub fn linux_stop_exec(state: State<'_, LinuxState>, run_id: String) -> Result<(
         let mut map = state.running_children.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(&run_id)
     };
+    {
+        let mut tasks = state.running_tasks.lock().unwrap_or_else(|e| e.into_inner());
+        tasks.remove(&run_id);
+    }
     if let Some(arc_child) = child_opt {
         if let Ok(mut g) = arc_child.lock() {
             if let Some(ref mut ch) = *g {
@@ -1341,6 +1648,231 @@ pub fn linux_stop_exec(state: State<'_, LinuxState>, run_id: String) -> Result<(
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn linux_list_running(state: State<'_, LinuxState>) -> Result<Vec<LinuxRunningTask>, String> {
+    let tasks = state.running_tasks.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list: Vec<LinuxRunningTask> = tasks.values().cloned().collect();
+    list.sort_by(|a, b| b.started_at_sec.cmp(&a.started_at_sec));
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn linux_diagnostics(
+    app: AppHandle,
+    state: State<'_, LinuxState>,
+    proxy_state: State<'_, ProxyState>,
+    distro: Option<String>,
+) -> Result<LinuxDiagnostics, String> {
+    let cfg = state.get_config_loaded(&app);
+    let target_distro = match distro {
+        Some(ref d) if !d.trim().is_empty() => clean_distro_name(d)?,
+        _ => cfg.distro.clone(),
+    };
+    let rootfs = distro_rootfs_dir(&app, &target_distro)?;
+    let rootfs_ready = is_rootfs_installed(&rootfs);
+    let (proot_opt, loader_opt) = resolve_proot_binaries(&app);
+    let proot_ready = proot_opt.is_some();
+    let proxy_active = effective_proxy_url(&cfg, &proxy_state);
+    let disk_used_mb = if rootfs_ready {
+        (compute_dir_size_mb(&rootfs) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    if !rootfs_ready || !proot_ready {
+        return Ok(LinuxDiagnostics {
+            distro: target_distro,
+            proot_ready,
+            rootfs_ready,
+            kernel_uname: String::new(),
+            dns_ok: false,
+            internet_ok: false,
+            internet_message: if !proot_ready {
+                "libproot.so не найден".to_string()
+            } else {
+                "Контейнер не установлен".to_string()
+            },
+            proxy_active,
+            disk_used_mb,
+            tools: Vec::new(),
+        });
+    }
+
+    let script = r#"
+echo "UNAME:$(uname -a)"
+for t in bash apt git curl python3 node npm gcc cmake java; do
+  if command -v "$t" >/dev/null 2>&1; then
+    v=$("$t" --version 2>&1 | head -n 1 | tr '\r\n' ' ')
+    echo "TOOL:$t:1:$v"
+  else
+    echo "TOOL:$t:0:"
+  fi
+done
+if getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts archive.ubuntu.com >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1; then
+  echo "DNS:1"
+else
+  echo "DNS:0"
+fi
+if command -v curl >/dev/null 2>&1; then
+  if curl -sIL --max-time 6 https://github.com >/dev/null 2>&1; then
+    echo "NET:1:HTTPS OK (curl)"
+  else
+    echo "NET:0:curl failed to reach github.com"
+  fi
+elif command -v python3 >/dev/null 2>&1; then
+  if python3 -c "import urllib.request; urllib.request.urlopen('https://github.com', timeout=6)" >/dev/null 2>&1; then
+    echo "NET:1:HTTPS OK (python3)"
+  else
+    echo "NET:0:python3 HTTPS check failed"
+  fi
+else
+  if apt-get -qq update >/dev/null 2>&1; then
+    echo "NET:1:APT OK"
+  else
+    echo "NET:0:Install curl or run apt update to verify HTTPS"
+  fi
+fi
+"#;
+
+    let app_clone = app.clone();
+    let cfg_clone = cfg.clone();
+    let ide_proxy = proxy_state.get_config();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let snap_proxy = ProxyState::from_config(ide_proxy);
+        let temp_state = LinuxState {
+            config: Mutex::new(cfg_clone),
+            running_children: Arc::new(Mutex::new(HashMap::new())),
+            running_tasks: Arc::new(Mutex::new(HashMap::new())),
+            installing: AtomicBool::new(false),
+        };
+        run_proot_command_sync(
+            &app_clone,
+            &temp_state,
+            &snap_proxy,
+            script,
+            Some("/root".to_string()),
+            Some(target_distro.clone()),
+            None,
+            Some(25),
+            proot_opt,
+            loader_opt,
+        )
+        .map(|exec| (exec, target_distro))
+    })
+    .await
+    .map_err(|e| format!("Diagnostics error: {e}"))??;
+
+    let (exec, target_distro) = res;
+    let mut kernel_uname = String::new();
+    let mut dns_ok = false;
+    let mut internet_ok = false;
+    let mut internet_message = String::new();
+    let mut tools = Vec::new();
+
+    for line in exec.stdout.lines() {
+        if let Some(u) = line.strip_prefix("UNAME:") {
+            kernel_uname = u.trim().to_string();
+        } else if let Some(d) = line.strip_prefix("DNS:") {
+            dns_ok = d.trim() == "1";
+        } else if let Some(n) = line.strip_prefix("NET:") {
+            let mut parts = n.splitn(2, ':');
+            internet_ok = parts.next().unwrap_or("0").trim() == "1";
+            internet_message = parts.next().unwrap_or("").trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("TOOL:") {
+            let mut parts = rest.splitn(3, ':');
+            let name = parts.next().unwrap_or("").trim().to_string();
+            let inst = parts.next().unwrap_or("0").trim() == "1";
+            let ver = parts
+                .next()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            if !name.is_empty() {
+                tools.push(LinuxToolInfo {
+                    name,
+                    installed: inst,
+                    version: ver,
+                });
+            }
+        }
+    }
+
+    Ok(LinuxDiagnostics {
+        distro: target_distro,
+        proot_ready,
+        rootfs_ready,
+        kernel_uname,
+        dns_ok,
+        internet_ok,
+        internet_message,
+        proxy_active,
+        disk_used_mb,
+        tools,
+    })
+}
+
+#[tauri::command]
+pub async fn linux_bootstrap_dev(
+    app: AppHandle,
+    state: State<'_, LinuxState>,
+    proxy_state: State<'_, ProxyState>,
+    distro: Option<String>,
+    stack: String,
+) -> Result<LinuxExecResult, String> {
+    let packages = match stack.trim().to_lowercase().as_str() {
+        "base" => "ca-certificates curl wget git nano unzip sudo iputils-ping dnsutils",
+        "python" => "python3 python3-pip python3-venv python3-dev",
+        "node" => "nodejs npm",
+        "cpp" => "build-essential cmake gdb pkg-config",
+        "java" => "openjdk-17-jdk",
+        "rust" => "build-essential curl pkg-config libssl-dev",
+        "full" => "ca-certificates curl wget git nano unzip build-essential cmake python3 python3-pip python3-venv nodejs npm openjdk-17-jdk",
+        other => return Err(format!("Unknown dev stack preset: {other}")),
+    };
+
+    let mut cmd = format!(
+        "apt-get update && apt-get install -y --no-install-recommends {packages}"
+    );
+    if stack.trim().eq_ignore_ascii_case("rust") {
+        cmd.push_str(
+            " && (command -v rustc >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y)",
+        );
+    }
+
+    linux_exec(
+        app,
+        state,
+        proxy_state,
+        cmd,
+        Some("/root".to_string()),
+        distro,
+        None,
+        Some(false),
+        Some(600),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn linux_apt_clean(
+    app: AppHandle,
+    state: State<'_, LinuxState>,
+    proxy_state: State<'_, ProxyState>,
+    distro: Option<String>,
+) -> Result<LinuxExecResult, String> {
+    linux_exec(
+        app,
+        state,
+        proxy_state,
+        "apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/*".to_string(),
+        Some("/root".to_string()),
+        distro,
+        None,
+        Some(false),
+        Some(60),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1394,4 +1926,61 @@ pub fn linux_list_fs(
     files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     dirs.extend(files);
     Ok(dirs)
+}
+
+#[tauri::command]
+pub fn linux_create_entry(
+    app: AppHandle,
+    state: State<'_, LinuxState>,
+    distro: Option<String>,
+    sub_path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    let cfg = state.get_config_loaded(&app);
+    let target_distro = match distro {
+        Some(d) if !d.trim().is_empty() => clean_distro_name(&d)?,
+        _ => cfg.distro,
+    };
+    let rootfs = distro_rootfs_dir(&app, &target_distro)?;
+    let target = safe_join_rootfs(&rootfs, Path::new(sub_path.trim_start_matches('/')))
+        .ok_or_else(|| "Invalid container path".to_string())?;
+    if is_dir {
+        fs::create_dir_all(&target).map_err(|e| format!("Create dir failed: {e}"))?;
+    } else {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Create parent dir failed: {e}"))?;
+        }
+        fs::write(&target, b"").map_err(|e| format!("Create file failed: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn linux_delete_entry(
+    app: AppHandle,
+    state: State<'_, LinuxState>,
+    distro: Option<String>,
+    sub_path: String,
+) -> Result<(), String> {
+    let cfg = state.get_config_loaded(&app);
+    let target_distro = match distro {
+        Some(d) if !d.trim().is_empty() => clean_distro_name(&d)?,
+        _ => cfg.distro,
+    };
+    let rootfs = distro_rootfs_dir(&app, &target_distro)?;
+    let clean_rel = sub_path.trim().trim_start_matches('/');
+    if clean_rel.is_empty() {
+        return Err("Cannot delete container root /".to_string());
+    }
+    let target = safe_join_rootfs(&rootfs, Path::new(clean_rel))
+        .ok_or_else(|| "Invalid container path".to_string())?;
+    if !target.exists() {
+        return Err("Target does not exist".to_string());
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|e| format!("Delete dir failed: {e}"))?;
+    } else {
+        fs::remove_file(&target).map_err(|e| format!("Delete file failed: {e}"))?;
+    }
+    Ok(())
 }

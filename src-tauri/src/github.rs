@@ -270,7 +270,7 @@ fn github_headers(token: Option<&str>) -> Result<HeaderMap, String> {
     Ok(headers)
 }
 
-fn git_auth_args(token: Option<&str>) -> Vec<String> {
+pub(crate) fn git_auth_args(token: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(tok) = token {
         let trimmed = tok.trim();
@@ -293,6 +293,7 @@ fn run_git_authed(cwd: Option<&str>, args: &[String], token: Option<&str>) -> Re
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    cmd.arg("-c").arg("safe.directory=*");
     for a in git_auth_args(token) {
         cmd.arg(a);
     }
@@ -1104,7 +1105,10 @@ pub async fn github_push_repo(
     let tok = auth.as_ref().map(|a| a.token.clone());
     let author_name = auth
         .as_ref()
-        .map(|a| a.name.clone().unwrap_or_else(|| a.username.clone()));
+        .map(|a| a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| a.username.clone()));
+    let author_email = auth
+        .as_ref()
+        .map(|a| format!("{}@users.noreply.github.com", a.username.trim()));
 
     if check_cmd_exists("git", &["--version"]) && Path::new(&repo_path).join(".git").exists() {
         return tokio::task::spawn_blocking(move || {
@@ -1119,10 +1123,31 @@ pub async fn github_push_repo(
                     None,
                 )?;
                 if status_out != "OK" {
+                    let has_name = run_git_authed(
+                        Some(&repo_path),
+                        &["config".to_string(), "--get".to_string(), "user.name".to_string()],
+                        None,
+                    )
+                    .map(|s| s != "OK" && !s.trim().is_empty())
+                    .unwrap_or(false);
+                    let has_email = run_git_authed(
+                        Some(&repo_path),
+                        &["config".to_string(), "--get".to_string(), "user.email".to_string()],
+                        None,
+                    )
+                    .map(|s| s != "OK" && !s.trim().is_empty())
+                    .unwrap_or(false);
+
                     let mut c_args = Vec::new();
-                    if let Some(ref name) = author_name {
+                    if !has_name {
+                        let fallback_name = author_name.as_deref().unwrap_or("Velox Developer");
                         c_args.push("-c".to_string());
-                        c_args.push(format!("user.name={name}"));
+                        c_args.push(format!("user.name={fallback_name}"));
+                    }
+                    if !has_email {
+                        let fallback_email = author_email.as_deref().unwrap_or("developer@velox.local");
+                        c_args.push("-c".to_string());
+                        c_args.push(format!("user.email={fallback_email}"));
                     }
                     c_args.push("commit".to_string());
                     c_args.push("-m".to_string());
@@ -1243,7 +1268,16 @@ pub async fn github_publish_workspace(
     )
     .await?;
 
-    let tok = state.load_or_read(&app).map(|a| a.token);
+    let auth_snapshot = state.load_or_read(&app);
+    let tok = auth_snapshot.as_ref().map(|a| a.token.clone());
+    let fallback_user = auth_snapshot
+        .as_ref()
+        .map(|a| a.username.clone())
+        .unwrap_or_else(|| "Velox Developer".to_string());
+    let fallback_email = auth_snapshot
+        .as_ref()
+        .map(|a| format!("{}@users.noreply.github.com", a.username.trim()))
+        .unwrap_or_else(|| "developer@velox.local".to_string());
     let clone_url = created.clone_url.clone();
     let ws = workspace_path.clone();
 
@@ -1288,15 +1322,40 @@ pub async fn github_publish_workspace(
                 )?;
             }
             run_git_authed(Some(&ws), &["add".to_string(), "-A".to_string()], None)?;
-            let _ = run_git_authed(
+            let status_out = run_git_authed(
                 Some(&ws),
-                &[
-                    "commit".to_string(),
-                    "-m".to_string(),
-                    "Initial commit from Velox IDE".to_string(),
-                ],
+                &["status".to_string(), "--porcelain".to_string()],
                 None,
-            );
+            )?;
+            if status_out != "OK" {
+                let has_name = run_git_authed(
+                    Some(&ws),
+                    &["config".to_string(), "--get".to_string(), "user.name".to_string()],
+                    None,
+                )
+                .map(|s| s != "OK" && !s.trim().is_empty())
+                .unwrap_or(false);
+                let has_email = run_git_authed(
+                    Some(&ws),
+                    &["config".to_string(), "--get".to_string(), "user.email".to_string()],
+                    None,
+                )
+                .map(|s| s != "OK" && !s.trim().is_empty())
+                .unwrap_or(false);
+                let mut c_args = Vec::new();
+                if !has_name {
+                    c_args.push("-c".to_string());
+                    c_args.push(format!("user.name={fallback_user}"));
+                }
+                if !has_email {
+                    c_args.push("-c".to_string());
+                    c_args.push(format!("user.email={fallback_email}"));
+                }
+                c_args.push("commit".to_string());
+                c_args.push("-m".to_string());
+                c_args.push("Initial commit from Velox IDE".to_string());
+                run_git_authed(Some(&ws), &c_args, None)?;
+            }
             run_git_authed(
                 Some(&ws),
                 &[

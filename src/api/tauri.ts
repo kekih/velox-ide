@@ -24,7 +24,9 @@ import type {
   JavaProjectInfo,
   KnowledgeEntry,
   LinuxConfig,
+  LinuxDiagnostics,
   LinuxExecResult,
+  LinuxRunningTask,
   LinuxStatus,
   LspServerInfo,
   McpServerSnapshot,
@@ -713,10 +715,32 @@ export const linuxApi = {
     }),
   stopExec: (runId: string) =>
     invoke<void>("linux_stop_exec", { runId }),
+  listRunning: () =>
+    invoke<LinuxRunningTask[]>("linux_list_running"),
+  diagnostics: (distro?: "ubuntu" | "debian") =>
+    invoke<LinuxDiagnostics>("linux_diagnostics", { distro: distro ?? null }),
+  bootstrapDev: (distro: "ubuntu" | "debian" | undefined, stack: string) =>
+    invoke<LinuxExecResult>("linux_bootstrap_dev", {
+      distro: distro ?? null,
+      stack,
+    }),
+  aptClean: (distro?: "ubuntu" | "debian") =>
+    invoke<LinuxExecResult>("linux_apt_clean", { distro: distro ?? null }),
   listFs: (distro?: "ubuntu" | "debian", subPath?: string) =>
     invoke<FileEntry[]>("linux_list_fs", {
       distro: distro ?? null,
       subPath: subPath ?? "/",
+    }),
+  createEntry: (distro: "ubuntu" | "debian" | undefined, subPath: string, isDir: boolean) =>
+    invoke<void>("linux_create_entry", {
+      distro: distro ?? null,
+      subPath,
+      isDir,
+    }),
+  deleteEntry: (distro: "ubuntu" | "debian" | undefined, subPath: string) =>
+    invoke<void>("linux_delete_entry", {
+      distro: distro ?? null,
+      subPath,
     }),
 };
 
