@@ -584,7 +584,10 @@ export function CodeEditor({
       const view = viewRef.current;
       if (!view) return;
       const detail = (
-        ev as CustomEvent<{ kind: "text" | "undo" | "redo" | "tab"; value?: string }>
+        ev as CustomEvent<{
+          kind: "text" | "undo" | "redo" | "tab" | "move_left" | "move_right";
+          value?: string;
+        }>
       ).detail;
       if (!detail) return;
       if (detail.kind === "undo") {
@@ -594,6 +597,19 @@ export function CodeEditor({
       }
       if (detail.kind === "redo") {
         redo(view);
+        view.focus();
+        return;
+      }
+      if (detail.kind === "move_left" || detail.kind === "move_right") {
+        const cur = view.state.selection.main.head;
+        const nextPos =
+          detail.kind === "move_left"
+            ? Math.max(0, cur - 1)
+            : Math.min(view.state.doc.length, cur + 1);
+        view.dispatch({
+          selection: { anchor: nextPos },
+          scrollIntoView: true,
+        });
         view.focus();
         return;
       }

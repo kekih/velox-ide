@@ -4,6 +4,22 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-12-31
+
+### 🇷🇺 Русский (Только Android / Телефоны и Планшеты — ПК не затронут)
+- **Полный редизайн мобильной версии и адаптация под смартфоны и планшеты ([MobileToolbar.tsx](src/components/MobileToolbar.tsx), [App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - **Смартфоны (`< 680px`):** добавлена эргономичная нижняя панель навигации **MobileBottomDock** (`Файлы`, `Код`, `ИИ`, `Терминал`, `Ещё`), которая автоматически скрывается при появлении экранной клавиатуры (`visualViewport`), освобождая место над клавиатурой для панели клавиш **MobileCodingBar** (Undo/Redo, `Tab`, стрелки курсора `←`/`→`, скобки и `Gen`/`Fmt`).
+  - **Планшеты (`>= 680px`):** реализован адаптивный планшетный интерфейс с постоянной сенсорной панелью **TabletNavRail** слева, разделением экрана с боковой панелью в альбомной ориентации (`>= 920px`) и расширенной верхней командной строкой (проект, ветка Git, быстрый поиск, Run/Stop, Проблемы, Linux, ИИ и режим IDE).
+  - **Чистая верхняя панель и шторки (Bottom Sheets):** вместо 9 мелких кнопок — компактный заголовок с быстрым поиском и контекстными действиями; выбор режима IDE (`Standard / IDEA / PyCharm / Android Studio`) вынесен в карточную шторку **MobileModeSheet**, а все дополнительные инструменты (Git, Поиск, MCP, Collab, Расширения, Браузер, Linux Shell, Гайды, Настройки, Язык, Статус строки/версии) — в сетку **MobileMoreSheet**.
+  - **Удобный сенсорный Drawer, Табы и Терминал ([TerminalPanel.tsx](src/components/TerminalPanel.tsx), [CodeEditor.tsx](src/components/CodeEditor.tsx)):** внутри шторки файлов на телефоне добавлен горизонтальный переключатель панелей **MobileDrawerHeader**, увеличены сенсорные области вкладок/дерева файлов (`38px`), добавлен перетаскиваемый пальцем разделитель терминала и кнопка разворачивания панели (`1-tap Expand/Restore`), убраны десктопные хоткеи на стартовом экране.
+  - **Выбор макета в Настройках ([SettingsView.tsx](src/components/SettingsView.tsx)):** в разделе «Язык, режим и панели» на мобильных устройствах добавлен переключатель **Интерфейс смартфона и планшета** (`Авто / Смартфон / Планшет`).
+
+### 🇺🇸 English (Android / Smartphones & Tablets Only — PC unchanged)
+- **Complete Mobile Redesign & Responsive Smartphone/Tablet Adaptation ([MobileToolbar.tsx](src/components/MobileToolbar.tsx), [App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - **Smartphones (`< 680px`):** introduced a thumb-zone **MobileBottomDock** (`Files`, `Code`, `AI`, `Console`, `More`) that auto-hides when the virtual keyboard opens (`visualViewport`), keeping tactile **MobileCodingBar** keycaps (`Undo`/`Redo`, `←`/`→` cursor arrows, brackets, `Gen`/`Fmt`) accessible above the keyboard.
+  - **Tablets (`>= 680px`):** added a persistent touch **TabletNavRail**, inline split sidebar in landscape (`>= 920px`), and an expanded tablet command bar.
+  - **Bottom Sheets & Touch Ergonomics ([TerminalPanel.tsx](src/components/TerminalPanel.tsx), [CodeEditor.tsx](src/components/CodeEditor.tsx), [SettingsView.tsx](src/components/SettingsView.tsx)):** replaced tiny icon clutter with **MobileModeSheet** and **MobileMoreSheet**, added touch drag resize + 1-tap height expand in Terminal, larger touch hit targets (`38px` tree rows, `42px` editor tabs), **MobileDrawerHeader**, and a manual `Auto / Phone / Tablet` layout selector in Settings.
+
 ## [0.8.3] - 2026-12-31
 
 ### 🇷🇺 Русский (Только ПК Windows/Linux — Мобильная версия не затронута)

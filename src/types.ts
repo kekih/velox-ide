@@ -496,6 +496,7 @@ export interface VeloxSettings {
   customCssEnabled: boolean;
   customCss: string;
   pcLayoutStyle?: "macos-dock" | "classic";
+  mobileLayoutMode?: "auto" | "phone" | "tablet";
 
   sidebarPosition: SidebarPosition;
   showActivityBar: boolean;

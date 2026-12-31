@@ -8,6 +8,8 @@ import {
   AlertCircle,
   AlertTriangle,
   Hammer,
+  Maximize2,
+  Minimize2,
   Play,
   Plus,
   Smartphone,
@@ -57,6 +59,9 @@ interface TerminalPanelProps {
   onMarkExited: (id: string) => void;
   onHidePanel: () => void;
   onOpenProblem: (path: string, line: number, col: number) => void;
+  isTouchLayout?: boolean;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 interface PtyOutputEvent {
@@ -246,6 +251,9 @@ export function TerminalPanel({
   onMarkExited,
   onHidePanel,
   onOpenProblem,
+  isTouchLayout = false,
+  expanded = false,
+  onToggleExpand,
 }: TerminalPanelProps) {
   const s = getStrings(settings.language);
   const [logcatLevel, setLogcatLevel] = useState<string>("ALL");
@@ -269,7 +277,7 @@ export function TerminalPanel({
     <section
       className="terminal-panel"
       style={{
-        height: visible ? `${height}px` : "0px",
+        height: visible ? (expanded ? "62vh" : `${height}px`) : "0px",
         display: visible ? "flex" : "none",
       }}
     >
@@ -394,6 +402,23 @@ export function TerminalPanel({
           <button className="icon-btn" title={s.newTerminal} onClick={onAddTab}>
             <Plus size={14} />
           </button>
+          {isTouchLayout && onToggleExpand && (
+            <button
+              className={`icon-btn ${expanded ? "active" : ""}`}
+              title={
+                settings.language === "ru"
+                  ? expanded
+                    ? "Свернуть высоту"
+                    : "Развернуть панель"
+                  : expanded
+                  ? "Restore height"
+                  : "Expand panel"
+              }
+              onClick={onToggleExpand}
+            >
+              {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
           <button
             className="icon-btn"
             title={s.hidePanel}

@@ -70,9 +70,13 @@ import { IdeaToolbar } from "./components/IdeaToolbar";
 import { MavenGradlePanel } from "./components/MavenGradlePanel";
 import { McpPanel } from "./components/McpPanel";
 import {
+  MobileBottomDock,
   MobileCodingBar,
+  MobileDrawerHeader,
   MobileHeader,
+  MobileMoreSheet,
   MobileProjectsModal,
+  TabletNavRail,
 } from "./components/MobileToolbar";
 import { OutlinePanel } from "./components/OutlinePanel";
 import {
@@ -323,11 +327,28 @@ export function App() {
   const [webAuthRequired, setWebAuthRequired] = useState(false);
   const [webPasswordInput, setWebPasswordInput] = useState("");
   const [webAuthError, setWebAuthError] = useState("");
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280
+  );
   const [isNarrowScreen, setIsNarrowScreen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 820 : false
   );
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
-  const isMobileLayout = isAndroidNative || isNarrowScreen;
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [terminalExpanded, setTerminalExpanded] = useState(false);
+  const hasTouchPointer =
+    typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
+  const isMobileLayout =
+    isAndroidNative ||
+    isNarrowScreen ||
+    (isWebClient && hasTouchPointer && viewportWidth <= 1180);
+  const mobilePref = settings.mobileLayoutMode ?? "auto";
+  const isTabletLayout =
+    isMobileLayout &&
+    (mobilePref === "tablet" || (mobilePref === "auto" && viewportWidth >= 680));
+  const isPhoneLayout = isMobileLayout && !isTabletLayout;
+  const isTabletLandscape = isTabletLayout && viewportWidth >= 920;
 
   const toastTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -549,7 +570,7 @@ export function App() {
         setIsAndroidNative(android && !isVeloxWebClient());
         if (android) {
           if (!isVeloxWebClient()) {
-            setSidebarOpen(false);
+            setSidebarOpen(window.innerWidth >= 920);
           }
           if (!localStorage.getItem("velox.lastWorkspace")) {
             void fsApi
@@ -562,9 +583,19 @@ export function App() {
       .catch(() => {});
 
     const mq = window.matchMedia("(max-width: 820px)");
-    const onResize = () => setIsNarrowScreen(mq.matches);
+    const onResize = () => {
+      setIsNarrowScreen(mq.matches);
+      setViewportWidth(window.innerWidth);
+      const vv = window.visualViewport;
+      if (vv) {
+        const diff = window.innerHeight - vv.height;
+        setIsKeyboardOpen(diff > 130);
+      }
+    };
     onResize();
     mq.addEventListener("change", onResize);
+    window.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener("resize", onResize);
 
     void loadPersistedSettings().then(async (loaded) => {
       setSettings(loaded);
@@ -580,6 +611,8 @@ export function App() {
       unlistenProg?.();
       unlistenAndroidReady?.();
       mq.removeEventListener("change", onResize);
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
       window.removeEventListener("velox-web-auth-required", onWebAuthReq);
     };
   }, [checkForUpdates]);
@@ -1372,7 +1405,11 @@ export function App() {
       ];
     });
     setActiveTabId(id);
-  }, []);
+    if (isMobileLayout && !isTabletLandscape) {
+      setSidebarOpen(false);
+      setMobileMoreOpen(false);
+    }
+  }, [isMobileLayout, isTabletLandscape]);
 
   const openGuidesTab = useCallback(() => {
     const id = "guides:main";
@@ -1392,7 +1429,11 @@ export function App() {
       ];
     });
     setActiveTabId(id);
-  }, []);
+    if (isMobileLayout && !isTabletLandscape) {
+      setSidebarOpen(false);
+      setMobileMoreOpen(false);
+    }
+  }, [isMobileLayout, isTabletLandscape]);
 
   const openBrowserTab = useCallback((initialUrl?: string, snapshotHtml?: string) => {
     setBrowserSnapshotHtml(snapshotHtml);
@@ -1421,7 +1462,11 @@ export function App() {
       ];
     });
     setActiveTabId(id);
-  }, []);
+    if (isMobileLayout && !isTabletLandscape) {
+      setSidebarOpen(false);
+      setMobileMoreOpen(false);
+    }
+  }, [isMobileLayout, isTabletLandscape]);
 
   const openFileTabRef = useRef<
     (filePath: string, jumpLine?: number, jumpCol?: number) => Promise<void>
@@ -1534,6 +1579,9 @@ export function App() {
             )
           );
         }
+        if (isMobileLayout && !isTabletLandscape) {
+          setSidebarOpen(false);
+        }
         return;
       }
 
@@ -1553,11 +1601,14 @@ export function App() {
         };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
+        if (isMobileLayout && !isTabletLandscape) {
+          setSidebarOpen(false);
+        }
       } catch (err) {
         notify(String(err));
       }
     },
-    [tabs, notify]
+    [tabs, notify, isMobileLayout, isTabletLandscape]
   );
   openFileTabRef.current = openFileTab;
 
@@ -3225,6 +3276,29 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  const startTerminalTouchResize = (e: React.TouchEvent) => {
+    const first = e.touches[0];
+    if (!first) return;
+    const startY = first.clientY;
+    const startHeight = terminalHeight;
+    const onMove = (ev: TouchEvent) => {
+      const t = ev.touches[0];
+      if (!t) return;
+      const next = Math.min(
+        Math.round(window.innerHeight * 0.72),
+        Math.max(130, startHeight + (startY - t.clientY))
+      );
+      setTerminalExpanded(false);
+      setTerminalHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onUp);
+    };
+    window.addEventListener("touchmove", onMove, { passive: true });
+    window.addEventListener("touchend", onUp);
+  };
+
   const activeLang =
     activeTab?.kind === "file"
       ? detectLanguage(activeTab.path).label
@@ -3936,7 +4010,11 @@ export function App() {
           : settings.ideMode === "android"
           ? "android-mode"
           : ""
-      } ${isMobileLayout ? "is-mobile" : ""}`}
+      } ${isMobileLayout ? "is-mobile" : ""} ${
+        isPhoneLayout ? "is-phone" : ""
+      } ${isTabletLayout ? "is-tablet" : ""} ${
+        isTabletLandscape ? "is-tablet-landscape" : ""
+      } ${isKeyboardOpen ? "is-keyboard-open" : ""}`}
       onContextMenu={(e) => {
         if (isAndroidNative) return;
         e.preventDefault();
@@ -4154,7 +4232,9 @@ export function App() {
       )}
       {isMobileLayout && (
         <MobileHeader
+          isTablet={isTabletLayout}
           workspacePath={workspacePath}
+          gitBranch={gitStatus?.branch ?? ""}
           activeTitle={activeTab?.title ?? null}
           activeDirty={Boolean(activeTab?.dirty)}
           ideMode={settings.ideMode}
@@ -4163,6 +4243,8 @@ export function App() {
           javaRunning={javaRunning}
           aiRunning={aiRunning}
           linuxSupported={linuxSupported}
+          errorCount={errorCount}
+          warningCount={warningCount}
           onToggleSidebar={() =>
             setSidebarOpen((v) => {
               const next = !v;
@@ -4196,10 +4278,7 @@ export function App() {
               handleRunSelected();
             }
           }}
-          onToggleTerminal={() => {
-            setBottomPanelMode("terminal");
-            setBottomPanelOpen((v) => !v);
-          }}
+          onStopRun={() => void handleStopPythonOrJava()}
           onOpenLinuxTerminal={() => {
             const existing = terminalTabs.find(
               (t) => t.shellOverride === "linux" && !t.exited
@@ -4211,6 +4290,10 @@ export function App() {
             } else {
               addLinuxTerminalTab();
             }
+          }}
+          onOpenProblems={() => {
+            setBottomPanelMode("problems");
+            setBottomPanelOpen(true);
           }}
         />
       )}
@@ -4385,7 +4468,84 @@ export function App() {
           </>
         )}
 
-        {isMobileLayout && (
+        {isTabletLayout && (
+          <>
+            <TabletNavRail
+              activeView={sidebarView}
+              sidebarOpen={sidebarOpen}
+              terminalOpen={bottomPanelOpen}
+              gitChangesCount={gitChangesCount}
+              mcpConnectedCount={connectedMcpServers.length}
+              extensionsCount={installedExtensions.filter((e) => e.enabled).length}
+              collabBadgeCount={unreadCollabChat}
+              collabActive={collabSnapshot.active}
+              browserActive={activeTab?.kind === "browser"}
+              settingsActive={activeTab?.kind === "settings"}
+              guidesActive={activeTab?.kind === "guides"}
+              ideaMode={settings.ideMode === "idea"}
+              pycharmMode={settings.ideMode === "pycharm"}
+              androidMode={settings.ideMode === "android"}
+              aiRunning={aiRunning}
+              linuxSupported={linuxSupported}
+              language={settings.language}
+              onSelectView={(view) => {
+                if (view === "collab") setUnreadCollabChat(0);
+                handleSelectSidebar(view);
+              }}
+              onToggleTerminal={() => {
+                setBottomPanelMode("terminal");
+                setBottomPanelOpen((v) => !v);
+              }}
+              onOpenLinuxTerminal={() => {
+                const existing = terminalTabs.find(
+                  (t) => t.shellOverride === "linux" && !t.exited
+                );
+                if (existing) {
+                  setActiveTerminalId(existing.id);
+                  setBottomPanelMode("terminal");
+                  setBottomPanelOpen(true);
+                } else {
+                  addLinuxTerminalTab();
+                }
+              }}
+              onOpenBrowser={() => openBrowserTab()}
+              onOpenFolder={() => void handleOpenFolder()}
+              onOpenSettings={openSettingsTab}
+              onOpenGuides={openGuidesTab}
+            />
+            {isTabletLandscape ? (
+              sidebarEl
+            ) : (
+              <div
+                className={`mobile-drawer-overlay tablet-sheet ${
+                  sidebarOpen ? "open" : "closed"
+                }`}
+                onClick={() => setSidebarOpen(false)}
+              >
+                <div
+                  className="mobile-drawer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <MobileDrawerHeader
+                    activeView={sidebarView}
+                    ideMode={settings.ideMode}
+                    language={settings.language}
+                    gitChangesCount={gitChangesCount}
+                    aiRunning={aiRunning}
+                    onSelectView={(view) => {
+                      if (view === "collab") setUnreadCollabChat(0);
+                      setSidebarView(view);
+                    }}
+                    onClose={() => setSidebarOpen(false)}
+                  />
+                  {sidebarEl}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {isPhoneLayout && (
           <div
             className={`mobile-drawer-overlay ${sidebarOpen ? "open" : "closed"}`}
             onClick={() => setSidebarOpen(false)}
@@ -4394,7 +4554,18 @@ export function App() {
               className="mobile-drawer"
               onClick={(e) => e.stopPropagation()}
             >
-              {activityBarEl}
+              <MobileDrawerHeader
+                activeView={sidebarView}
+                ideMode={settings.ideMode}
+                language={settings.language}
+                gitChangesCount={gitChangesCount}
+                aiRunning={aiRunning}
+                onSelectView={(view) => {
+                  if (view === "collab") setUnreadCollabChat(0);
+                  setSidebarView(view);
+                }}
+                onClose={() => setSidebarOpen(false)}
+              />
               {sidebarEl}
             </div>
           </div>
@@ -4815,7 +4986,13 @@ export function App() {
                       <FolderOpen size={18} />
                       <div>
                         <strong>{ui.welcomeOpenFolder}</strong>
-                        <span>Ctrl+O</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Проводник и проекты"
+                              : "Projects & storage"
+                            : "Ctrl+O"}
+                        </span>
                       </div>
                     </button>
                     <button
@@ -4828,7 +5005,13 @@ export function App() {
                       <Sparkles size={18} />
                       <div>
                         <strong>{ui.welcomeAiAgent}</strong>
-                        <span>Ctrl+Shift+A</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Код, автономный режим и MCP"
+                              : "Coding assistant & MCP"
+                            : "Ctrl+Shift+A"}
+                        </span>
                       </div>
                     </button>
                     <button
@@ -4845,7 +5028,13 @@ export function App() {
                       <Search size={18} />
                       <div>
                         <strong>{ui.welcomeQuickOpen}</strong>
-                        <span>Ctrl+P</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Быстрый переход к файлу"
+                              : "Jump to file"
+                            : "Ctrl+P"}
+                        </span>
                       </div>
                     </button>
                     <button
@@ -4858,21 +5047,39 @@ export function App() {
                       <Terminal size={18} />
                       <div>
                         <strong>{ui.welcomeTerminal}</strong>
-                        <span>Ctrl+`</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Shell и Linux-контейнер"
+                              : "Shell & Linux container"
+                            : "Ctrl+`"}
+                        </span>
                       </div>
                     </button>
                     <button className="welcome-card" onClick={openSettingsTab}>
                       <Settings size={18} />
                       <div>
                         <strong>{ui.welcomeCustomize}</strong>
-                        <span>Ctrl+,</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Темы, шрифты, прокси, Linux"
+                              : "Themes, fonts, proxy, Linux"
+                            : "Ctrl+,"}
+                        </span>
                       </div>
                     </button>
                     <button className="welcome-card" onClick={openGuidesTab}>
                       <BookOpen size={18} />
                       <div>
                         <strong>{ui.welcomeGuides}</strong>
-                        <span>F1</span>
+                        <span>
+                          {isMobileLayout
+                            ? settings.language === "ru"
+                              ? "Справка по всем возможностям"
+                              : "Built-in documentation"
+                            : "F1"}
+                        </span>
                       </div>
                     </button>
                   </div>
@@ -5112,6 +5319,7 @@ export function App() {
             <div
               className="resizer-horizontal"
               onMouseDown={startTerminalResize}
+              onTouchStart={startTerminalTouchResize}
               role="separator"
             />
           )}
@@ -5150,8 +5358,14 @@ export function App() {
                 prev.map((t) => (t.id === id ? { ...t, exited: true } : t))
               )
             }
-            onHidePanel={() => setBottomPanelOpen(false)}
+            onHidePanel={() => {
+              setBottomPanelOpen(false);
+              setTerminalExpanded(false);
+            }}
             onOpenProblem={(p, l, c) => void openFileTab(p, l, c)}
+            isTouchLayout={isMobileLayout}
+            expanded={terminalExpanded}
+            onToggleExpand={() => setTerminalExpanded((v) => !v)}
           />
         </main>
       </div>
@@ -5174,9 +5388,116 @@ export function App() {
         }}
       />
 
+      {isPhoneLayout && (
+        <>
+          <MobileBottomDock
+            visible={!isKeyboardOpen}
+            sidebarOpen={sidebarOpen}
+            sidebarView={sidebarView}
+            bottomPanelOpen={bottomPanelOpen}
+            moreOpen={mobileMoreOpen}
+            openTabsCount={tabs.length}
+            gitChangesCount={gitChangesCount}
+            collabBadgeCount={unreadCollabChat}
+            aiRunning={aiRunning}
+            hasUpdate={Boolean(updateInfo?.updateAvailable)}
+            language={settings.language}
+            onSelectFiles={() => {
+              setMobileMoreOpen(false);
+              if (sidebarOpen && sidebarView !== "ai") {
+                setSidebarOpen(false);
+              } else {
+                if (sidebarView === "ai") setSidebarView("explorer");
+                setSidebarOpen(true);
+                setRefreshToken((t) => t + 1);
+              }
+            }}
+            onSelectCode={() => {
+              setMobileMoreOpen(false);
+              setSidebarOpen(false);
+              setBottomPanelOpen(false);
+            }}
+            onSelectAi={() => {
+              setMobileMoreOpen(false);
+              if (sidebarOpen && sidebarView === "ai") {
+                setSidebarOpen(false);
+              } else {
+                setSidebarView("ai");
+                setSidebarOpen(true);
+              }
+            }}
+            onSelectTerminal={() => {
+              setMobileMoreOpen(false);
+              setSidebarOpen(false);
+              setBottomPanelMode("terminal");
+              setBottomPanelOpen((v) => !v);
+            }}
+            onOpenMore={() => setMobileMoreOpen((v) => !v)}
+          />
+          <MobileMoreSheet
+            open={mobileMoreOpen}
+            ideMode={settings.ideMode}
+            language={settings.language}
+            currentVersion={currentVersion}
+            updateAvailableVersion={
+              updateInfo?.updateAvailable ? updateInfo.latestVersion : null
+            }
+            cursorLine={cursorPos.line}
+            cursorCol={cursorPos.col}
+            languageLabel={activeLang}
+            gitBranch={gitStatus?.branch ?? ""}
+            gitChangesCount={gitChangesCount}
+            collabBadgeCount={unreadCollabChat}
+            mcpConnectedCount={connectedMcpServers.length}
+            extensionsCount={installedExtensions.filter((e) => e.enabled).length}
+            linuxSupported={linuxSupported}
+            onClose={() => setMobileMoreOpen(false)}
+            onSelectSidebarView={(view) => {
+              if (view === "collab") setUnreadCollabChat(0);
+              setSidebarView(view);
+              setSidebarOpen(true);
+              setRefreshToken((t) => t + 1);
+            }}
+            onSelectMode={(m) => toggleIdeMode(m)}
+            onOpenProjects={() => void handleOpenFolder()}
+            onOpenBrowser={() => openBrowserTab()}
+            onOpenLinuxTerminal={() => {
+              const existing = terminalTabs.find(
+                (t) => t.shellOverride === "linux" && !t.exited
+              );
+              if (existing) {
+                setActiveTerminalId(existing.id);
+                setBottomPanelMode("terminal");
+                setBottomPanelOpen(true);
+              } else {
+                addLinuxTerminalTab();
+              }
+            }}
+            onOpenSettings={openSettingsTab}
+            onOpenUpdates={() => {
+              openSettingsTab();
+              window.setTimeout(() => {
+                window.dispatchEvent(
+                  new CustomEvent("velox-open-settings-category", {
+                    detail: { category: "updates" },
+                  })
+                );
+              }, 40);
+            }}
+            onOpenGuides={openGuidesTab}
+            onToggleLanguage={() =>
+              updateSettings({
+                ...settings,
+                language: settings.language === "ru" ? "en" : "ru",
+              })
+            }
+          />
+        </>
+      )}
+
       {isMacDockLayout && activityBarEl}
 
-      {!isMacDockLayout && settings.showStatusBar && (
+      {!isMacDockLayout && !isMobileLayout && settings.showStatusBar && (
         <StatusBar
           position="bottom"
           ideMode={settings.ideMode}

@@ -1367,6 +1367,49 @@ export function SettingsView({
                   </select>
                 </div>
 
+                {!isDesktop && (
+                  <div className="setting-row">
+                    <div>
+                      <div className="setting-label">
+                        {settings.language === "ru"
+                          ? "Интерфейс смартфона и планшета"
+                          : "Phone & Tablet Layout"}
+                      </div>
+                      <div className="setting-desc">
+                        {settings.language === "ru"
+                          ? "Автоматически подбирает нижний док на телефоне и боковую панель с разделением на планшете (или принудительный режим)."
+                          : "Auto-adapts between thumb bottom-bar on phones and split rail on tablets, or force a specific layout."}
+                      </div>
+                    </div>
+                    <select
+                      className="select-input"
+                      value={settings.mobileLayoutMode ?? "auto"}
+                      onChange={(e) =>
+                        patch(
+                          "mobileLayoutMode",
+                          e.target.value as "auto" | "phone" | "tablet"
+                        )
+                      }
+                    >
+                      <option value="auto">
+                        {settings.language === "ru"
+                          ? "Авто (Смартфон < 680px / Планшет)"
+                          : "Auto (Phone < 680px / Tablet)"}
+                      </option>
+                      <option value="phone">
+                        {settings.language === "ru"
+                          ? "Всегда Смартфон"
+                          : "Force Smartphone"}
+                      </option>
+                      <option value="tablet">
+                        {settings.language === "ru"
+                          ? "Всегда Планшет"
+                          : "Force Tablet"}
+                      </option>
+                    </select>
+                  </div>
+                )}
+
                 <div className="setting-row">
                   <div>
                     <div className="setting-label">IDE Mode (Режим работы)</div>
