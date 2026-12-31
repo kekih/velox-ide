@@ -155,9 +155,15 @@ export function mergeSettings(
         rawEffort === "xhigh"
       ? rawEffort
       : DEFAULT_SETTINGS.aiReasoningEffort;
+  const rawProvider = (partial as { aiProvider?: string }).aiProvider;
+  const normalizedProvider: VeloxSettings["aiProvider"] =
+    rawProvider === "openai" || rawProvider === "anthropic" || rawProvider === "ollama"
+      ? rawProvider
+      : DEFAULT_SETTINGS.aiProvider;
   return {
     ...DEFAULT_SETTINGS,
     ...partial,
+    aiProvider: normalizedProvider,
     aiReasoningEffort: normalizedEffort,
     lspServers: {
       ...DEFAULT_SETTINGS.lspServers,

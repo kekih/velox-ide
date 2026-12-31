@@ -1093,22 +1093,6 @@ pub async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Val
             .await,
         ),
 
-        // Antigravity
-        "agy_get_status" => to_json(
-            crate::antigravity::agy_get_status(
-                app.state::<proxy::ProxyState>(),
-                args.get("includeUsage").and_then(|v| v.as_bool()),
-            )
-            .await,
-        ),
-        "agy_login" => to_json(crate::antigravity::agy_login(app.state::<proxy::ProxyState>()).await),
-        "agy_logout" => {
-            to_json(crate::antigravity::agy_logout(app.state::<proxy::ProxyState>()).await)
-        }
-        "agy_list_models" => to_json(
-            crate::antigravity::agy_list_models(app.state::<proxy::ProxyState>()).await,
-        ),
-
         // Extra GitHub flows
         "github_import_gh_cli" => to_json(
             github::github_import_gh_cli(

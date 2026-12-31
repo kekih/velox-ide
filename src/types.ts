@@ -400,7 +400,7 @@ export interface LspServerConfig {
   enabled: boolean;
 }
 
-export type AiProviderKind = "openai" | "anthropic" | "ollama" | "antigravity";
+export type AiProviderKind = "openai" | "anthropic" | "ollama";
 
 export type AiReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
 
@@ -418,31 +418,11 @@ export interface AiModelEntry {
   supportsThinking: boolean;
 }
 
-export interface AntigravityQuotaItem {
-  group: string;
-  limitName: string;
-  remainingPercent: number | null;
-  resetsAt: string | null;
-  raw: string;
-}
-
-export interface AntigravityStatus {
-  cliAvailable: boolean;
-  cliPath: string | null;
-  cliVersion: string | null;
-  signedIn: boolean;
-  email: string | null;
-  authMethod: string | null;
-  quotas: AntigravityQuotaItem[];
-  error: string | null;
-}
-
 export interface AiUsageInfo {
   inputTokens?: number;
   outputTokens?: number;
   thinkingTokens?: number;
   totalTokens?: number;
-  conversationId?: string;
 }
 
 export interface McpServerConfig {

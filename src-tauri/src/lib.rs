@@ -1,6 +1,5 @@
 pub mod ai;
 pub mod android;
-pub mod antigravity;
 pub mod collab;
 pub mod discord_rpc;
 pub mod experimental;
@@ -141,10 +140,6 @@ pub fn run() {
             ai::ai_web_search,
             ai::ai_fetch_webpage,
             ai::ai_run_command,
-            antigravity::agy_get_status,
-            antigravity::agy_login,
-            antigravity::agy_logout,
-            antigravity::agy_list_models,
             mcp::mcp_connect,
             mcp::mcp_disconnect,
             mcp::mcp_list_servers,

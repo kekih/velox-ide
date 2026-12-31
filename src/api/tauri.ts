@@ -4,7 +4,6 @@ import type {
   AiModelEntry,
   WebSearchResult,
   AndroidProjectInfo,
-  AntigravityStatus,
   BrowserFetchResult,
   CollabMemberAclOverride,
   CollabPresencePayload,
@@ -828,16 +827,6 @@ export const experimentalApi = {
     invoke<RuntimeTwinSnapshot>("exp_runtime_poll", {
       rootPath: rootPath ?? null,
     }),
-};
-
-export const antigravityApi = {
-  getStatus: (includeUsage?: boolean) =>
-    invoke<AntigravityStatus>("agy_get_status", {
-      includeUsage: includeUsage ?? true,
-    }),
-  login: () => invoke<AntigravityStatus>("agy_login"),
-  logout: () => invoke<AntigravityStatus>("agy_logout"),
-  listModels: () => invoke<AiModelEntry[]>("agy_list_models"),
 };
 
 export const discordRpcApi = {

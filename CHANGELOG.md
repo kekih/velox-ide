@@ -4,6 +4,25 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.6] - 2026-12-31
+
+### 🇷🇺 Русский (ПК Windows/Linux, Android 15+ и VPS Server)
+- **Полностью удалено подключение Google Antigravity из IDE ([AiPanel.tsx](src/components/AiPanel.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [ai.rs](src-tauri/src/ai.rs), [lib.rs](src-tauri/src/lib.rs), [types.ts](src/types.ts), [settingsStore.ts](src/utils/settingsStore.ts)):**
+  - Удалён модуль `antigravity.rs`, команды `agy_*`, провайдер `antigravity`, карточки авторизации/квот Antigravity в Настройках и чате ИИ.
+  - Старые настройки с `aiProvider: "antigravity"` автоматически переводятся на `openai`.
+- **Отправка фотографий, скриншотов и любых файлов прямо в чат ИИ-агента (ПК, Android и Web/VPS) ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs), [styles.css](src/styles.css)):**
+  - Добавлена кнопка **«Фото / Файл»** (выбор изображений из галереи/проводника или любых файлов с устройства на ПК и Android 15+), **«Из проекта»** (быстрый выбор файлов и картинок из открытого проекта), вставка скриншотов из буфера обмена (`Ctrl+V`) и Drag & Drop прямо в окно чата.
+  - Автоматическое сжатие и масштабирование крупных фотографий с телефона, предпросмотр миниатюр перед отправкой и внутри пузырей чата с полноэкранным просмотром по клику.
+  - Полная мультимодальная поддержка изображений (Vision) как для OpenAI-совместимых провайдеров / OpenRouter / Gemini BYOK / Ollama, так и для **Anthropic Claude** (`run_anthropic_stream` автоматически преобразует `image_url` в блок `image` base64).
+
+### 🇺🇸 English (PC Windows/Linux, Android 15+, and VPS Server)
+- **Completely Removed Antigravity Integration ([AiPanel.tsx](src/components/AiPanel.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [ai.rs](src-tauri/src/ai.rs), [lib.rs](src-tauri/src/lib.rs), [types.ts](src/types.ts), [settingsStore.ts](src/utils/settingsStore.ts)):**
+  - Removed `antigravity.rs`, `agy_*` commands, the `antigravity` provider option, and Antigravity account/quota panels across Settings and AI chat.
+  - Existing configs with `aiProvider: "antigravity"` automatically migrate cleanly to `openai`.
+- **Direct Photos, Screenshots & Files Upload in AI Agent Chat (PC, Android & Web/VPS) ([AiPanel.tsx](src/components/AiPanel.tsx), [ai.rs](src-tauri/src/ai.rs), [styles.css](src/styles.css)):**
+  - Added **Photo / File** device picker (works natively on PC and Android gallery/files picker), **Workspace** quick file/image picker, clipboard image paste, and Drag & Drop into the AI composer.
+  - Automatic client-side resizing/compression for large mobile photos, thumbnail previews in composer and chat history with lightbox zoom, and multimodal Vision formatting for both OpenAI-compatible and **Anthropic Messages API** endpoints.
+
 ## [0.8.5] - 2026-12-31
 
 ### 🇷🇺 Русский (VPS / VDS / Self-Hosted Server Build для браузера)

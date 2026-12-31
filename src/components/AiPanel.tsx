@@ -10,7 +10,10 @@ import {
   ChevronRight,
   Cpu,
   FileCode2,
+  FileText,
+  FolderOpen,
   History,
+  ImagePlus,
   MessageSquare,
   Paperclip,
   Plus,
@@ -27,18 +30,18 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { aiApi, antigravityApi, fsApi, gitApi, githubApi, javaApi, kbApi, linuxApi, mcpApi } from "../api/tauri";
+import { aiApi, fsApi, gitApi, githubApi, javaApi, kbApi, linuxApi, mcpApi } from "../api/tauri";
 import type {
   AiModelEntry,
   AiReasoningEffort,
   AiUsageInfo,
-  AntigravityStatus,
   EditorTab,
   GithubAuthStatus,
   IdeMode,
   KnowledgeEntry,
   LspDiagnosticItem,
   McpServerSnapshot,
+  QuickFileItem,
   VeloxSettings,
 } from "../types";
 import { getStrings } from "../utils/i18n";
@@ -63,12 +66,148 @@ interface AiPanelProps {
   onNotify: (msg: string) => void;
 }
 
+interface ChatAttachment {
+  id: string;
+  kind: "image" | "text" | "binary";
+  label: string;
+  mimeType: string;
+  sizeBytes?: number;
+  dataUrl?: string;
+  content: string;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "tool";
   content: string;
   reasoning?: string;
   toolName?: string;
+  attachments?: Array<{
+    label: string;
+    kind: "image" | "text" | "binary";
+    dataUrl?: string;
+    sizeBytes?: number;
+  }>;
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+const TEXT_EXT_RE = /\.(txt|md|markdown|json|ya?ml|toml|xml|svg|html?|css|scss|less|js|jsx|ts|tsx|mjs|cjs|py|java|kt|kts|rs|go|c|h|cpp|hpp|cs|php|rb|sh|bash|zsh|ps1|sql|env|ini|conf|cfg|log|csv|properties|gradle|dockerfile|gitignore)$/i;
+
+function formatBytesShort(n?: number): string {
+  if (!n || n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Failed reading file"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function compressImageDataUrl(rawDataUrl: string, mimeType: string): Promise<string> {
+  if (mimeType === "image/gif" && rawDataUrl.length < 1_800_000) {
+    return rawDataUrl;
+  }
+  return await new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1600;
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const needsResize = w > maxDim || h > maxDim || rawDataUrl.length > 900_000;
+      if (!needsResize) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const scale = Math.min(1, maxDim / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, tw, th);
+      const outMime = mimeType === "image/png" && rawDataUrl.length < 400_000 ? "image/png" : "image/jpeg";
+      resolve(canvas.toDataURL(outMime, 0.85));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+async function readBrowserFileAsAttachment(file: File): Promise<ChatAttachment> {
+  const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const mime = file.type || "application/octet-stream";
+  const isImage = mime.startsWith("image/") || IMAGE_EXT_RE.test(file.name);
+
+  if (isImage && !file.name.toLowerCase().endsWith(".svg")) {
+    const rawUrl = await readBlobAsDataUrl(file);
+    const dataUrl = await compressImageDataUrl(rawUrl, mime || "image/jpeg");
+    return {
+      id,
+      kind: "image",
+      label: file.name || "photo.jpg",
+      mimeType: mime.startsWith("image/") ? mime : "image/jpeg",
+      sizeBytes: file.size,
+      dataUrl,
+      content: `[Attached Image: ${file.name} (${formatBytesShort(file.size)})]`,
+    };
+  }
+
+  const looksText =
+    mime.startsWith("text/") ||
+    mime.includes("json") ||
+    mime.includes("xml") ||
+    mime.includes("javascript") ||
+    mime.includes("typescript") ||
+    TEXT_EXT_RE.test(file.name) ||
+    file.size <= 256 * 1024;
+
+  if (looksText && file.size <= 1024 * 1024) {
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const checkLen = Math.min(bytes.length, 2048);
+      let hasNull = false;
+      for (let i = 0; i < checkLen; i++) {
+        if (bytes[i] === 0) {
+          hasNull = true;
+          break;
+        }
+      }
+      if (!hasNull) {
+        const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        return {
+          id,
+          kind: "text",
+          label: file.name,
+          mimeType: mime,
+          sizeBytes: file.size,
+          content: `File: ${file.name} (${formatBytesShort(file.size)})\n\`\`\`\n${text.slice(0, 48000)}\n\`\`\``,
+        };
+      }
+    } catch {
+      // fall back to binary descriptor
+    }
+  }
+
+  return {
+    id,
+    kind: "binary",
+    label: file.name,
+    mimeType: mime,
+    sizeBytes: file.size,
+    content: `[Attached File: ${file.name} | type: ${mime} | size: ${formatBytesShort(file.size)}]`,
+  };
 }
 
 const FUN_STATUS_PHRASES_RU = [
@@ -138,7 +277,6 @@ interface AiChatSession {
   mode: AiChatMode;
   updatedAt: number;
   messages: ChatMessage[];
-  agyConversationId?: string;
 }
 
 const REASONING_OPTIONS: Array<{ id: AiReasoningEffort; labelRu: string; labelEn: string }> = [
@@ -201,14 +339,36 @@ function loadStoredSessions(): { sessions: AiChatSession[]; activeId: string } {
 
 function saveStoredSessions(sessions: AiChatSession[], activeId: string): void {
   try {
-    const trimmed = sessions.slice(0, 40).map((s) => ({
+    const trimmed = sessions.slice(0, 30).map((s, sIdx) => ({
       ...s,
-      messages: s.messages.slice(-100),
+      messages: s.messages.slice(-80).map((m, mIdx, arr) =>
+        sIdx > 2 || mIdx < arr.length - 8
+          ? {
+              ...m,
+              attachments: m.attachments?.map((a) => ({
+                ...a,
+                dataUrl: undefined,
+              })),
+            }
+          : m
+      ),
     }));
     localStorage.setItem(AI_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed));
     localStorage.setItem(AI_ACTIVE_CHAT_STORAGE_KEY, activeId);
   } catch {
-    // ignore quota errors
+    try {
+      const textOnly = sessions.slice(0, 20).map((s) => ({
+        ...s,
+        messages: s.messages.slice(-50).map((m) => ({
+          ...m,
+          attachments: m.attachments?.map((a) => ({ ...a, dataUrl: undefined })),
+        })),
+      }));
+      localStorage.setItem(AI_SESSIONS_STORAGE_KEY, JSON.stringify(textOnly));
+      localStorage.setItem(AI_ACTIVE_CHAT_STORAGE_KEY, activeId);
+    } catch {
+      // ignore quota errors
+    }
   }
 }
 
@@ -759,9 +919,7 @@ export function AiPanel({
   };
 
   const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<
-    Array<{ label: string; content: string }>
-  >([]);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [running, setRunning] = useState(false);
   const [kbOpen, setKbOpen] = useState(false);
   const [kbEntries, setKbEntries] = useState<KnowledgeEntry[]>([]);
@@ -770,9 +928,13 @@ export function AiPanel({
   const [availableModels, setAvailableModels] = useState<AiModelEntry[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
-  const [agyStatus, setAgyStatus] = useState<AntigravityStatus | null>(null);
-  const [agyLoading, setAgyLoading] = useState(false);
   const [lastUsage, setLastUsage] = useState<AiUsageInfo | null>(null);
+  const [wsPickerOpen, setWsPickerOpen] = useState(false);
+  const [wsPickerQuery, setWsPickerQuery] = useState("");
+  const [wsFilesList, setWsFilesList] = useState<QuickFileItem[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ label: string; src: string } | null>(null);
+  const filePickerRef = useRef<HTMLInputElement | null>(null);
   const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [canContinue, setCanContinue] = useState(false);
   const [autonomyStats, setAutonomyStats] = useState<{
@@ -867,7 +1029,16 @@ export function AiPanel({
 
   useEffect(() => {
     if (pendingAttachments.length > 0) {
-      setAttachments((prev) => [...prev, ...pendingAttachments]);
+      setAttachments((prev) => [
+        ...prev,
+        ...pendingAttachments.map((p, i) => ({
+          id: `ext-${Date.now()}-${i}`,
+          kind: "text" as const,
+          label: p.label,
+          mimeType: "text/plain",
+          content: p.content,
+        })),
+      ]);
       onConsumeAttachments();
     }
   }, [pendingAttachments, onConsumeAttachments]);
@@ -878,39 +1049,106 @@ export function AiPanel({
 
   const attachActiveFile = () => {
     if (!activeTab || activeTab.kind !== "file") {
-      onNotify("No active source file tab to attach.");
+      onNotify(
+        settings.language === "ru"
+          ? "Откройте файл в редакторе или нажмите «Фото / Файл»."
+          : "No active file tab open — use Photo / File instead."
+      );
       return;
     }
     setAttachments((prev) => [
       ...prev,
       {
+        id: `tab-${Date.now()}`,
+        kind: "text",
         label: activeTab.title,
-        content: `File: ${activeTab.path}\n\`\`\`\n${activeTab.content.slice(0, 12000)}\n\`\`\``,
+        mimeType: "text/plain",
+        sizeBytes: activeTab.content.length,
+        content: `File: ${activeTab.path}\n\`\`\`\n${activeTab.content.slice(0, 24000)}\n\`\`\``,
       },
     ]);
+  };
+
+  const handleFilesPicked = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const processed: ChatAttachment[] = [];
+    for (const file of list.slice(0, 10)) {
+      try {
+        processed.push(await readBrowserFileAsAttachment(file));
+      } catch (err) {
+        onNotify(`${file.name}: ${String(err)}`);
+      }
+    }
+    if (processed.length > 0) {
+      setAttachments((prev) => [...prev, ...processed]);
+    }
+  };
+
+  const openWorkspaceFilePicker = async () => {
+    if (!workspacePath) {
+      onNotify(
+        settings.language === "ru"
+          ? "Сначала откройте папку проекта."
+          : "Open a project folder first."
+      );
+      return;
+    }
+    const nextOpen = !wsPickerOpen;
+    setWsPickerOpen(nextOpen);
+    if (nextOpen) {
+      try {
+        const list = await fsApi.listWorkspaceFiles(workspacePath, 400);
+        setWsFilesList(list);
+      } catch {
+        setWsFilesList([]);
+      }
+    }
+  };
+
+  const attachWorkspaceFile = async (item: QuickFileItem) => {
+    try {
+      if (IMAGE_EXT_RE.test(item.name) && !item.name.toLowerCase().endsWith(".svg")) {
+        const rawUrl = await fsApi.readImageDataUrl(item.path);
+        const dataUrl = await compressImageDataUrl(rawUrl, "image/png");
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            kind: "image",
+            label: item.name,
+            mimeType: "image/png",
+            dataUrl,
+            content: `[Workspace Image: ${item.relativePath}]`,
+          },
+        ]);
+      } else {
+        const txt = await fsApi.readFile(item.path);
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            kind: "text",
+            label: item.name,
+            mimeType: "text/plain",
+            sizeBytes: txt.length,
+            content: `File: ${item.path}\n\`\`\`\n${txt.slice(0, 32000)}\n\`\`\``,
+          },
+        ]);
+      }
+      setWsPickerOpen(false);
+    } catch (err) {
+      onNotify(String(err));
+    }
   };
 
   const refreshModelsList = async () => {
     setModelsLoading(true);
     try {
       const hasApiKey = Boolean(settings.aiApiKey.trim());
-      const st = await antigravityApi.getStatus(false).catch(() => null);
-      if (st) setAgyStatus(st);
-      const agyConnected = Boolean(st?.signedIn);
-
       let collected: AiModelEntry[] = [];
 
-      if (settings.aiProvider === "antigravity") {
-        if (agyConnected) {
-          collected = await aiApi
-            .listModels({
-              provider: "antigravity",
-              baseUrl: settings.aiBaseUrl,
-              apiKey: "",
-            })
-            .catch(() => []);
-        }
-      } else if (settings.aiProvider === "ollama") {
+      if (settings.aiProvider === "ollama") {
         collected = await aiApi
           .listModels({
             provider: "ollama",
@@ -918,36 +1156,14 @@ export function AiPanel({
             apiKey: "",
           })
           .catch(() => []);
-        if (agyConnected) {
-          const agyModels = await aiApi
-            .listModels({ provider: "antigravity", baseUrl: "", apiKey: "" })
-            .catch(() => []);
-          for (const am of agyModels) {
-            if (!collected.some((m) => m.id === am.id && m.provider === am.provider)) {
-              collected.push(am);
-            }
-          }
-        }
-      } else {
-        if (hasApiKey) {
-          collected = await aiApi
-            .listModels({
-              provider: settings.aiProvider,
-              baseUrl: settings.aiBaseUrl,
-              apiKey: settings.aiApiKey,
-            })
-            .catch(() => []);
-        }
-        if (agyConnected) {
-          const agyModels = await aiApi
-            .listModels({ provider: "antigravity", baseUrl: "", apiKey: "" })
-            .catch(() => []);
-          for (const am of agyModels) {
-            if (!collected.some((m) => m.id === am.id && m.provider === am.provider)) {
-              collected.push(am);
-            }
-          }
-        }
+      } else if (hasApiKey) {
+        collected = await aiApi
+          .listModels({
+            provider: settings.aiProvider,
+            baseUrl: settings.aiBaseUrl,
+            apiKey: settings.aiApiKey,
+          })
+          .catch(() => []);
       }
 
       setAvailableModels(collected);
@@ -955,18 +1171,6 @@ export function AiPanel({
       setAvailableModels([]);
     } finally {
       setModelsLoading(false);
-    }
-  };
-
-  const refreshAgyLimits = async () => {
-    setAgyLoading(true);
-    try {
-      const st = await antigravityApi.getStatus(true);
-      setAgyStatus(st);
-    } catch {
-      // ignore if unsupported
-    } finally {
-      setAgyLoading(false);
     }
   };
 
@@ -985,12 +1189,6 @@ export function AiPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelsOpen]);
-
-  useEffect(() => {
-    if (limitsOpen || settings.aiProvider === "antigravity") {
-      void refreshAgyLimits();
-    }
-  }, [limitsOpen, settings.aiProvider]);
 
   const askCommandApproval = (command: string): Promise<boolean> => {
     return new Promise((resolve) => {
@@ -1461,21 +1659,12 @@ export function AiPanel({
             const outTok = usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? 0;
             const thinkTok = usage.thinking_tokens ?? usage.thinkingTokens ?? 0;
             const totTok = usage.total_tokens ?? usage.totalTokens ?? (inTok + outTok + thinkTok);
-            const convId = usage.conversation_id ?? usage.conversationId;
             setLastUsage({
               inputTokens: inTok,
               outputTokens: outTok,
               thinkingTokens: thinkTok,
               totalTokens: totTok,
-              conversationId: convId,
             });
-            if (convId) {
-              setSessions((prev) =>
-                prev.map((sess) =>
-                  sess.id === targetChatId ? { ...sess, agyConversationId: convId } : sess
-                )
-              );
-            }
           }
           cleanup();
           resolve({ text: accText, toolCalls: finalToolCalls, finishReason });
@@ -1486,7 +1675,6 @@ export function AiPanel({
         }
       }).then((fn) => {
         unlisten = fn;
-        const currentSess = sessions.find((s) => s.id === targetChatId);
         void aiApi
           .chatStream({
             requestId,
@@ -1501,7 +1689,7 @@ export function AiPanel({
                 ? "xhigh"
                 : settings.aiReasoningEffort || "medium",
             workspacePath,
-            conversationId: currentSess?.agyConversationId ?? null,
+            conversationId: null,
             agentMode: mode,
           })
           .catch((err) => {
@@ -1794,25 +1982,21 @@ export function AiPanel({
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const promptText = input.trim();
-    if (!promptText || running) return;
+    const rawPrompt = input.trim();
+    if ((!rawPrompt && attachments.length === 0) || running) return;
 
-    if (settings.aiProvider === "antigravity" && !agyStatus?.signedIn) {
+    const promptText =
+      rawPrompt ||
+      (settings.language === "ru"
+        ? "Проанализируй прикреплённые материалы."
+        : "Analyze the attached files/images.");
+
+    if (settings.aiProvider !== "ollama" && !settings.aiApiKey.trim()) {
       onNotify(
         settings.language === "ru"
-          ? "Войдите в аккаунт Google Antigravity в Настройках."
-          : "Sign in to Google Antigravity in Settings."
+          ? "Укажите API-ключ ИИ в Настройках (Ctrl+,)."
+          : "Set your AI API key in Settings (Ctrl+,)."
       );
-      onOpenSettings();
-      return;
-    }
-
-    if (
-      settings.aiProvider !== "ollama" &&
-      settings.aiProvider !== "antigravity" &&
-      !settings.aiApiKey.trim()
-    ) {
-      onNotify("Set your AI API key or connect Antigravity in Settings (Ctrl+,).");
       onOpenSettings();
       return;
     }
@@ -1821,9 +2005,14 @@ export function AiPanel({
     setCanContinue(false);
     continueHistoryRef.current = null;
 
+    const textAttachments = attachments.filter((a) => a.kind !== "image");
+    const imageAttachments = attachments.filter(
+      (a) => a.kind === "image" && Boolean(a.dataUrl)
+    );
+
     const fullUserText =
-      attachments.length > 0
-        ? `${promptText}\n\n---\nAttached Context:\n${attachments
+      textAttachments.length > 0
+        ? `${promptText}\n\n---\nAttached Context:\n${textAttachments
             .map((a) => `### ${a.label}\n${a.content}`)
             .join("\n\n")}`
         : promptText;
@@ -1832,10 +2021,20 @@ export function AiPanel({
       id: `u-${Date.now()}`,
       role: "user",
       content: promptText,
+      attachments:
+        attachments.length > 0
+          ? attachments.map((a) => ({
+              label: a.label,
+              kind: a.kind,
+              dataUrl: a.dataUrl,
+              sizeBytes: a.sizeBytes,
+            }))
+          : undefined,
     };
     setMessagesForChat(targetChatId, (prev) => [...prev, userMsg]);
     setInput("");
     setAttachments([]);
+    setWsPickerOpen(false);
     setRunning(true);
     cancelledRef.current = false;
 
@@ -1898,13 +2097,41 @@ RULES FOR AUTONOMY MODE:
             workspacePath ?? "(none)"
           }. ${ghLine} Answer clearly and concisely.${kbContextBlock}`;
 
+    const currentUserContent: unknown =
+      imageAttachments.length > 0
+        ? [
+            { type: "text", text: fullUserText },
+            ...imageAttachments.map((img) => ({
+              type: "image_url",
+              image_url: { url: img.dataUrl! },
+            })),
+          ]
+        : fullUserText;
+
     const apiHistory: unknown[] = [
       { role: "system", content: systemPrompt },
       ...messages
         .filter((m) => m.role === "user" || m.role === "assistant")
         .slice(-14)
-        .map((m) => ({ role: m.role, content: m.content })),
-      { role: "user", content: fullUserText },
+        .map((m) => {
+          const imgs = (m.attachments ?? []).filter(
+            (a) => a.kind === "image" && Boolean(a.dataUrl)
+          );
+          if (m.role === "user" && imgs.length > 0) {
+            return {
+              role: "user",
+              content: [
+                { type: "text", text: m.content },
+                ...imgs.map((img) => ({
+                  type: "image_url",
+                  image_url: { url: img.dataUrl! },
+                })),
+              ],
+            };
+          }
+          return { role: m.role, content: m.content };
+        }),
+      { role: "user", content: currentUserContent },
     ];
 
     await runAgentTurns(targetChatId, apiHistory, activeTools, mode);
@@ -1928,7 +2155,23 @@ RULES FOR AUTONOMY MODE:
   const activePhrase = phrases[statusIndex % phrases.length];
 
   return (
-    <div className="sidebar-pane ai-panel">
+    <div
+      className={`sidebar-pane ai-panel ${dragActive ? "ai-drop-active" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        if (e.dataTransfer?.files?.length) {
+          void handleFilesPicked(e.dataTransfer.files);
+        }
+      }}
+    >
       <div className="sidebar-header">
         <span className="sidebar-title">
           <Sparkles size={12} /> {s.aiTitle}
@@ -2111,16 +2354,14 @@ RULES FOR AUTONOMY MODE:
           <span>
             {(() => {
               const configured =
-                (settings.aiProvider === "antigravity" && Boolean(agyStatus?.signedIn)) ||
                 (settings.aiProvider === "ollama" &&
                   availableModels.some((m) => m.provider === "ollama")) ||
-                (settings.aiProvider !== "antigravity" &&
-                  settings.aiProvider !== "ollama" &&
+                (settings.aiProvider !== "ollama" &&
                   Boolean(settings.aiApiKey.trim()));
               if (!configured && availableModels.length === 0) {
                 return `${settings.language === "ru" ? "Не подключено" : "Not connected"} · MCP: ${totalMcpTools}`;
               }
-              return `${settings.aiProvider === "antigravity" ? "AGY · " : ""}${settings.aiModel || s.aiNoModel} · MCP: ${totalMcpTools}`;
+              return `${settings.aiModel || s.aiNoModel} · MCP: ${totalMcpTools}`;
             })()}
           </span>
         </button>
@@ -2136,7 +2377,6 @@ RULES FOR AUTONOMY MODE:
         );
         const ctxMax = guessContextWindow(settings.aiModel || "", availableModels);
         const ctxPct = Math.min(100, Math.round((estTokens / Math.max(1, ctxMax)) * 100));
-        const primaryQuota = agyStatus?.quotas?.[0];
 
         return (
           <div className="ai-context-bar-row">
@@ -2146,17 +2386,14 @@ RULES FOR AUTONOMY MODE:
               onClick={() => setLimitsOpen((v) => !v)}
               title={
                 settings.language === "ru"
-                  ? "Посмотреть контекст и лимиты"
-                  : "View Context & Quotas"
+                  ? "Посмотреть контекст"
+                  : "View Context Usage"
               }
             >
               <BarChart3 size={11} />
               <span>
                 {settings.language === "ru" ? "Контекст" : "Ctx"}:{" "}
                 {formatTokenCount(estTokens)} / {formatTokenCount(ctxMax)} ({ctxPct}%)
-                {primaryQuota?.remainingPercent != null
-                  ? ` · ${settings.language === "ru" ? "Лимит" : "Quota"} ${primaryQuota.remainingPercent}%`
-                  : ""}
               </span>
               <ChevronDown size={11} />
             </button>
@@ -2193,27 +2430,16 @@ RULES FOR AUTONOMY MODE:
           <div className="ai-popover-head">
             <strong>
               {settings.language === "ru"
-                ? "Контекст и лимиты ИИ"
-                : "AI Context & Quotas"}
+                ? "Контекст чата ИИ"
+                : "AI Chat Context"}
             </strong>
-            <div style={{ display: "flex", gap: 4 }}>
-              <button
-                type="button"
-                className="icon-mini-btn"
-                disabled={agyLoading}
-                onClick={() => void refreshAgyLimits()}
-                title={settings.language === "ru" ? "Обновить лимиты" : "Refresh Quotas"}
-              >
-                <RefreshCw size={12} />
-              </button>
-              <button
-                type="button"
-                className="icon-mini-btn"
-                onClick={() => setLimitsOpen(false)}
-              >
-                <X size={12} />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="icon-mini-btn"
+              onClick={() => setLimitsOpen(false)}
+            >
+              <X size={12} />
+            </button>
           </div>
 
           {(() => {
@@ -2246,70 +2472,6 @@ RULES FOR AUTONOMY MODE:
               </div>
             );
           })()}
-
-          <div className="ai-limit-card">
-            <div className="ai-limit-row-top">
-              <span>Antigravity</span>
-              <span style={{ fontSize: 11, color: agyStatus?.signedIn ? "#4ade80" : "#fbbf24" }}>
-                {agyStatus?.signedIn
-                  ? agyStatus.email || "Google OAuth"
-                  : settings.language === "ru"
-                  ? "Не выполнен вход"
-                  : "Not signed in"}
-              </span>
-            </div>
-            {(agyStatus?.quotas ?? []).length === 0 ? (
-              <small style={{ color: "var(--text-muted)", fontSize: 11 }}>
-                {agyStatus?.error
-                  ? agyStatus.error
-                  : settings.language === "ru"
-                  ? "Войдите в Antigravity в Настройках для просмотра квот."
-                  : "Sign in to Antigravity in Settings to view limits."}
-              </small>
-            ) : (
-              agyStatus!.quotas.map((q, i) => (
-                <div key={`${q.limitName}-${i}`} style={{ marginTop: 6 }}>
-                  <div className="ai-limit-row-top" style={{ fontSize: 11 }}>
-                    <span>{q.limitName}</span>
-                    <strong>{q.remainingPercent ?? "?"}%</strong>
-                  </div>
-                  {q.remainingPercent != null && (
-                    <div className="ai-limit-track">
-                      <div
-                        className="ai-limit-fill"
-                        style={{
-                          width: `${q.remainingPercent}%`,
-                          background:
-                            q.remainingPercent > 25 ? "#22c55e" : "#ef4444",
-                        }}
-                      />
-                    </div>
-                  )}
-                  {q.resetsAt && (
-                    <small style={{ color: "var(--text-muted)", fontSize: 10 }}>
-                      {settings.language === "ru" ? "Сброс:" : "Resets:"} {q.resetsAt}
-                    </small>
-                  )}
-                </div>
-              ))
-            )}
-            <button
-              type="button"
-              className="secondary-btn mini"
-              style={{ marginTop: 6 }}
-              onClick={() => {
-                setLimitsOpen(false);
-                onOpenSettings();
-              }}
-            >
-              <Settings size={11} />
-              <span>
-                {settings.language === "ru"
-                  ? "Аккаунт Antigravity в Настройках"
-                  : "Manage Antigravity Account"}
-              </span>
-            </button>
-          </div>
         </div>
       )}
 
@@ -2334,9 +2496,7 @@ RULES FOR AUTONOMY MODE:
             <Bot size={26} color="var(--accent)" />
             <strong>Velox {s.aiTitle}</strong>
             <p>{s.aiEmptyDesc}</p>
-            {settings.aiProvider !== "ollama" &&
-              settings.aiProvider !== "antigravity" &&
-              !settings.aiApiKey.trim() && (
+            {settings.aiProvider !== "ollama" && !settings.aiApiKey.trim() && (
               <button className="primary-btn" onClick={onOpenSettings}>
                 {s.aiConfigureBtn}
               </button>
@@ -2467,6 +2627,41 @@ RULES FOR AUTONOMY MODE:
                     </div>
                   )}
 
+                  {(m.attachments ?? []).length > 0 && (
+                    <div className="ai-msg-attachments">
+                      {(m.attachments ?? []).map((att, aIdx) =>
+                        att.kind === "image" && att.dataUrl ? (
+                          <button
+                            key={`${att.label}-${aIdx}`}
+                            type="button"
+                            className="ai-msg-image-btn"
+                            onClick={() =>
+                              setPreviewImage({
+                                label: att.label,
+                                src: att.dataUrl!,
+                              })
+                            }
+                            title={att.label}
+                          >
+                            <img
+                              src={att.dataUrl}
+                              alt={att.label}
+                              className="ai-msg-image-thumb"
+                            />
+                          </button>
+                        ) : (
+                          <span
+                            key={`${att.label}-${aIdx}`}
+                            className="ai-msg-file-pill"
+                          >
+                            <FileText size={11} />
+                            <span>{att.label}</span>
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
+
                   {cleanVisibleContent ? (
                     <div className="ai-msg-text">
                       {cleanVisibleContent}
@@ -2546,26 +2741,88 @@ RULES FOR AUTONOMY MODE:
       </div>
 
       <form className="ai-composer" onSubmit={handleSend}>
+        <input
+          ref={filePickerRef}
+          type="file"
+          multiple
+          accept="image/*,*/*"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void handleFilesPicked(e.target.files);
+            }
+            e.target.value = "";
+          }}
+        />
+
         {attachments.length > 0 && (
           <div className="ai-attachments">
-            {attachments.map((att, idx) => (
-              <span key={`${att.label}-${idx}`} className="ai-attachment-chip">
-                <Paperclip size={11} />
-                <span>{att.label}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                  }
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
+            {attachments.map((att) =>
+              att.kind === "image" && att.dataUrl ? (
+                <div key={att.id} className="ai-image-preview-chip">
+                  <img
+                    src={att.dataUrl}
+                    alt={att.label}
+                    onClick={() =>
+                      setPreviewImage({ label: att.label, src: att.dataUrl! })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="ai-image-remove"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                    }
+                    aria-label="Remove image"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+              ) : (
+                <span key={att.id} className="ai-attachment-chip">
+                  <Paperclip size={11} />
+                  <span>{att.label}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                    }
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              )
+            )}
           </div>
         )}
 
         <div className="ai-composer-tools">
+          <button
+            type="button"
+            className="secondary-btn mini"
+            onClick={() => filePickerRef.current?.click()}
+            title={
+              settings.language === "ru"
+                ? "Прикрепить фото с устройства / галереи или любой файл"
+                : "Attach photo from device/gallery or any file"
+            }
+          >
+            <ImagePlus size={12} color="var(--accent)" />
+            <span>{settings.language === "ru" ? "Фото / Файл" : "Photo / File"}</span>
+          </button>
+          <button
+            type="button"
+            className={`secondary-btn mini ${wsPickerOpen ? "active" : ""}`}
+            onClick={() => void openWorkspaceFilePicker()}
+            title={
+              settings.language === "ru"
+                ? "Выбрать файл или картинку из проекта"
+                : "Pick file or image from project"
+            }
+          >
+            <FolderOpen size={12} />
+            <span>{settings.language === "ru" ? "Из проекта" : "Workspace"}</span>
+          </button>
           <button
             type="button"
             className="secondary-btn mini"
@@ -2583,6 +2840,59 @@ RULES FOR AUTONOMY MODE:
             <span>{settings.language === "ru" ? "Модели" : "Models"}</span>
           </button>
         </div>
+
+        {wsPickerOpen && (
+          <div className="ai-models-popover">
+            <div className="ai-popover-head">
+              <strong>
+                {settings.language === "ru"
+                  ? "Прикрепить файл / картинку из проекта"
+                  : "Attach Workspace File / Image"}
+              </strong>
+              <button
+                type="button"
+                className="icon-mini-btn"
+                onClick={() => setWsPickerOpen(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <div className="ai-model-search-box">
+              <Search size={12} />
+              <input
+                type="text"
+                value={wsPickerQuery}
+                onChange={(e) => setWsPickerQuery(e.target.value)}
+                placeholder={
+                  settings.language === "ru"
+                    ? "Поиск по имени файла (png, jpg, ts, java...)"
+                    : "Filter project files..."
+                }
+              />
+            </div>
+            <div className="ai-models-list">
+              {wsFilesList
+                .filter((f) => {
+                  const q = wsPickerQuery.trim().toLowerCase();
+                  return !q || f.relativePath.toLowerCase().includes(q);
+                })
+                .slice(0, 60)
+                .map((item) => (
+                  <button
+                    key={item.path}
+                    type="button"
+                    className="ai-model-item"
+                    onClick={() => void attachWorkspaceFile(item)}
+                  >
+                    <div className="ai-model-item-main">
+                      <strong>{item.name}</strong>
+                      <code>{item.relativePath}</code>
+                    </div>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
 
         {modelsOpen && (
           <div className="ai-models-popover">
@@ -2641,8 +2951,8 @@ RULES FOR AUTONOMY MODE:
                     <div className="ai-models-empty">
                       <span>
                         {settings.language === "ru"
-                          ? "Нет доступных моделей. Вставьте API-ключ или подключите аккаунт Antigravity."
-                          : "No models available. Enter an API key or connect Antigravity in Settings."}
+                          ? "Нет доступных моделей. Вставьте API-ключ провайдера в Настройках."
+                          : "No models available. Enter an API key or use Ollama in Settings."}
                       </span>
                       <button
                         type="button"
@@ -2684,9 +2994,7 @@ RULES FOR AUTONOMY MODE:
                         onUpdateSettings?.({
                           ...settings,
                           aiModel: m.id,
-                          ...(m.provider === "antigravity"
-                            ? { aiProvider: "antigravity" }
-                            : m.provider === "anthropic"
+                          ...(m.provider === "anthropic"
                             ? {
                                 aiProvider: "anthropic",
                                 aiBaseUrl: "https://api.anthropic.com/v1",
@@ -2726,6 +3034,13 @@ RULES FOR AUTONOMY MODE:
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              const files = e.clipboardData?.files;
+              if (files && files.length > 0) {
+                e.preventDefault();
+                void handleFilesPicked(files);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -2746,7 +3061,7 @@ RULES FOR AUTONOMY MODE:
             <button
               type="submit"
               className="ai-send-btn"
-              disabled={!input.trim()}
+              disabled={!input.trim() && attachments.length === 0}
               title="Send (Enter)"
             >
               <Send size={14} />
@@ -2754,6 +3069,31 @@ RULES FOR AUTONOMY MODE:
           )}
         </div>
       </form>
+
+      {previewImage && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPreviewImage(null)}
+          style={{ zIndex: 120 }}
+        >
+          <div
+            className="ai-image-lightbox"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ai-lightbox-head">
+              <span>{previewImage.label}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setPreviewImage(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img src={previewImage.src} alt={previewImage.label} />
+          </div>
+        </div>
+      )}
 
       <KnowledgeModal
         open={kbOpen}

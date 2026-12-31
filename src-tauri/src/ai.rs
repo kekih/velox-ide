@@ -108,6 +108,16 @@ pub fn ai_chat_cancel(state: State<'_, AiState>, request_id: String) -> Result<(
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiModelEntry {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub context_window: u64,
+    pub supports_thinking: bool,
+}
+
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_chat_stream(
     app: AppHandle,
@@ -127,9 +137,7 @@ pub async fn ai_chat_stream(
 
     let request_id = req.request_id.clone();
 
-    let result = if req.provider == "antigravity" {
-        crate::antigravity::run_agy_stream(&app, &proxy_state, req, &cancel_flag).await
-    } else if req.provider == "anthropic" {
+    let result = if req.provider == "anthropic" {
         run_anthropic_stream(&app, &client, req, &cancel_flag).await
     } else {
         run_openai_compat_stream(&app, &client, req, &cancel_flag).await
@@ -501,6 +509,42 @@ async fn run_anthropic_stream(
                 }
                 anthropic_messages.push(json!({ "role": "assistant", "content": blocks }));
                 continue;
+            }
+        }
+        if role == "user" {
+            if let Some(parts) = msg.get("content").and_then(|c| c.as_array()) {
+                let mut blocks: Vec<Value> = Vec::new();
+                for part in parts {
+                    let ptype = part.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                    if ptype == "text" {
+                        if let Some(txt) = part.get("text").and_then(|t| t.as_str()) {
+                            blocks.push(json!({ "type": "text", "text": txt }));
+                        }
+                    } else if ptype == "image_url" {
+                        if let Some(url_str) = part
+                            .get("image_url")
+                            .and_then(|u| u.get("url"))
+                            .and_then(|u| u.as_str())
+                        {
+                            if let Some(rest) = url_str.strip_prefix("data:") {
+                                if let Some((meta, b64)) = rest.split_once(";base64,") {
+                                    blocks.push(json!({
+                                        "type": "image",
+                                        "source": {
+                                            "type": "base64",
+                                            "media_type": meta,
+                                            "data": b64
+                                        }
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+                if !blocks.is_empty() {
+                    anthropic_messages.push(json!({ "role": "user", "content": blocks }));
+                    continue;
+                }
             }
         }
         anthropic_messages.push(msg);
@@ -1161,15 +1205,9 @@ pub async fn ai_list_models(
     provider: String,
     base_url: String,
     api_key: String,
-) -> Result<Vec<crate::antigravity::AiModelEntry>, String> {
-    use crate::antigravity::{agy_list_models, AiModelEntry};
-
+) -> Result<Vec<AiModelEntry>, String> {
     let mut out: Vec<AiModelEntry> = Vec::new();
     let trimmed_key = api_key.trim();
-
-    if provider == "antigravity" {
-        return agy_list_models(proxy_state).await;
-    }
 
     if provider == "anthropic" {
         if trimmed_key.is_empty() {
