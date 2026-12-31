@@ -3249,8 +3249,14 @@ export function App() {
 
   const ui = getStrings(settings.language);
 
+  const isMacDockLayout =
+    !isMobileLayout &&
+    !isAndroidNative &&
+    (settings.pcLayoutStyle ?? "macos-dock") === "macos-dock";
+
   const activityBarEl = settings.showActivityBar ? (
     <ActivityBar
+      variant={isMacDockLayout ? "dock" : "sidebar"}
       activeView={sidebarView}
       sidebarOpen={sidebarOpen}
       terminalOpen={bottomPanelOpen}
@@ -3997,7 +4003,9 @@ export function App() {
           </div>
         </div>
       )}
-      {updateInfo?.updateAvailable && !dismissedUpdateBanner && (
+      {(isMobileLayout || isAndroidNative) &&
+        updateInfo?.updateAvailable &&
+        !dismissedUpdateBanner && (
         <div className="update-banner">
           <div className="update-banner-left">
             <Download size={14} color="var(--accent)" />
@@ -4062,6 +4070,87 @@ export function App() {
             </button>
           </div>
         </div>
+      )}
+      {isMacDockLayout && settings.showStatusBar && (
+        <StatusBar
+          position="top"
+          ideMode={settings.ideMode}
+          language={settings.language}
+          workspacePath={workspacePath}
+          branch={gitStatus?.branch ?? ""}
+          isGitRepo={Boolean(gitStatus?.isRepo)}
+          cursorLine={cursorPos.line}
+          cursorCol={cursorPos.col}
+          tabSize={settings.editorTabSize}
+          languageLabel={activeLang}
+          errorCount={errorCount}
+          warningCount={warningCount}
+          statusMessage={statusMessage}
+          currentVersion={currentVersion}
+          updateAvailableVersion={
+            updateInfo?.updateAvailable ? updateInfo.latestVersion : null
+          }
+          proxyEnabled={Boolean(settings.proxy?.enabled && settings.proxy?.host)}
+          discordStatus={discordStatus}
+          collabActive={collabSnapshot.active}
+          collabCount={collabSnapshot.participants.length}
+          extensionStatusItems={extStatusItems}
+          onRunExtensionCommand={(cmdId) =>
+            void extensionRuntime.executeCommand(cmdId)
+          }
+          onSelectMode={(m) => toggleIdeMode(m)}
+          onToggleLanguage={() =>
+            updateSettings({
+              ...settings,
+              language: settings.language === "ru" ? "en" : "ru",
+            })
+          }
+          onInstallOrCheckUpdate={() => {
+            if (updateInfo?.updateAvailable) {
+              openSettingsTab();
+              window.setTimeout(() => {
+                window.dispatchEvent(
+                  new CustomEvent("velox-open-settings-category", {
+                    detail: { category: "updates" },
+                  })
+                );
+              }, 40);
+            } else {
+              void checkForUpdates(false);
+            }
+          }}
+          onToggleTerminal={() => {
+            setBottomPanelMode("terminal");
+            setBottomPanelOpen((v) => !v);
+          }}
+          onOpenBrowser={() => openBrowserTab()}
+          onOpenCollab={() => {
+            setSidebarView("collab");
+            setSidebarOpen(true);
+            setUnreadCollabChat(0);
+          }}
+          onOpenDiscordSettings={() => {
+            openSettingsTab();
+            window.setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent("velox-open-settings-category", {
+                  detail: { category: "discord" },
+                })
+              );
+            }, 40);
+          }}
+          onOpenProblems={() => {
+            setBottomPanelMode("problems");
+            setBottomPanelOpen(true);
+          }}
+          onOpenGit={() => {
+            setSidebarView("git");
+            setSidebarOpen(true);
+            void refreshGit();
+          }}
+          onOpenSettings={openSettingsTab}
+          onOpenGuides={openGuidesTab}
+        />
       )}
       {isMobileLayout && (
         <MobileHeader
@@ -4291,7 +4380,7 @@ export function App() {
       >
         {!isMobileLayout && (
           <>
-            {activityBarEl}
+            {!isMacDockLayout && activityBarEl}
             {sidebarEl}
           </>
         )}
@@ -5085,8 +5174,11 @@ export function App() {
         }}
       />
 
-      {settings.showStatusBar && (
+      {isMacDockLayout && activityBarEl}
+
+      {!isMacDockLayout && settings.showStatusBar && (
         <StatusBar
+          position="bottom"
           ideMode={settings.ideMode}
           language={settings.language}
           workspacePath={workspacePath}

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
+  ChevronDown,
   ChevronUp,
   Code2,
   Coffee,
@@ -21,6 +22,7 @@ import type { DiscordRpcStatus, ExtensionStatusItem, IdeMode, UiLanguage } from 
 import { getStrings } from "../utils/i18n";
 
 interface StatusBarProps {
+  position?: "top" | "bottom";
   ideMode: IdeMode;
   language: UiLanguage;
   workspacePath: string | null;
@@ -55,6 +57,7 @@ interface StatusBarProps {
 }
 
 export function StatusBar({
+  position = "bottom",
   ideMode,
   language,
   workspacePath,
@@ -114,7 +117,7 @@ export function StatusBar({
     : s.noWorkspace;
 
   return (
-    <footer className="status-bar">
+    <footer className={`status-bar ${position === "top" ? "status-bar-top" : ""}`}>
       <div className="status-left">
         <span className="status-brand">VELOX</span>
         <div className="status-mode-wrap" ref={modeWrapRef}>
@@ -153,11 +156,18 @@ export function StatusBar({
                 <span>{s.modeStandard}</span>
               </>
             )}
-            <ChevronUp size={10} style={{ opacity: 0.75 }} />
+            {position === "top" ? (
+              <ChevronDown size={10} style={{ opacity: 0.75 }} />
+            ) : (
+              <ChevronUp size={10} style={{ opacity: 0.75 }} />
+            )}
           </button>
 
           {modeMenuOpen && (
-            <div className="status-mode-menu" role="menu">
+            <div
+              className={`status-mode-menu ${position === "top" ? "menu-below" : ""}`}
+              role="menu"
+            >
               <button
                 className={`status-mode-option ${ideMode === "standard" ? "active" : ""}`}
                 onClick={() => {

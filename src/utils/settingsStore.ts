@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
 
   customCssEnabled: false,
   customCss: "",
+  pcLayoutStyle: "macos-dock",
 
   sidebarPosition: "left",
   showActivityBar: true,

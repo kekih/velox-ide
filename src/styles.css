@@ -7698,3 +7698,203 @@ button,
   line-height: 1.3;
 }
 
+/* ============================================================================
+   macOS Sequoia Dock + Top Menubar Status Strip (Desktop PC Only)
+   ============================================================================ */
+
+.status-bar.status-bar-top {
+  height: 30px;
+  padding: 0 12px;
+  background: rgba(14, 17, 24, 0.88);
+  backdrop-filter: blur(20px) saturate(150%);
+  border-top: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-variant-numeric: tabular-nums;
+  z-index: 45;
+}
+
+.status-mode-menu.menu-below {
+  bottom: auto;
+  top: calc(100% + 6px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.macos-dock-stage {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding: 4px 16px 10px;
+  background: transparent;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.activity-bar.macos-dock {
+  pointer-events: auto;
+  width: auto;
+  max-width: calc(100vw - 32px);
+  height: auto;
+  min-height: 54px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 11px 8px;
+  border-radius: 18px;
+  background: rgba(18, 22, 32, 0.82);
+  backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 14px 36px rgba(0, 0, 0, 0.52);
+  overflow: visible;
+}
+
+.macos-dock-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.macos-dock-divider {
+  width: 1px;
+  height: 26px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.13);
+  border-radius: 1px;
+}
+
+.macos-dock-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transform-origin: bottom center;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.macos-dock-tile {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.048);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.macos-dock-item:hover .macos-dock-tile {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.macos-dock-item.active .macos-dock-tile {
+  color: var(--text-primary);
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.48);
+}
+
+.macos-dock-tooltip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(16, 19, 28, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 80;
+}
+
+.macos-dock-item:hover .macos-dock-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.activity-badge.dock-badge {
+  right: -3px;
+  top: -3px;
+  bottom: auto;
+  min-width: 16px;
+  height: 16px;
+  font-size: 9.5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.macos-dock-dot {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(241, 245, 249, 0.88);
+}
+
+.macos-dock-dot.live {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
+}
+
+.css-layout-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  margin-bottom: 14px;
+}
+
+.css-layout-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.css-layout-pill {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.css-layout-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.css-layout-pill.active {
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+

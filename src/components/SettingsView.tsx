@@ -812,41 +812,108 @@ export function SettingsView({
                   Override any CSS variable or component style in real time to completely redesign Velox IDE.
                 </p>
 
-                <div className="css-presets-grid">
-                  {CUSTOM_CSS_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      className={`css-preset-card ${
-                        settings.customCssEnabled && settings.customCss === preset.css
-                          ? "active"
-                          : ""
-                      }`}
-                      onClick={() => {
-                        if (preset.id === "vscode-dark-modern") {
+                {isDesktop && (
+                  <div className="css-layout-switcher">
+                    <div>
+                      <strong>
+                        {settings.language === "ru"
+                          ? "Расположение панелей (Только ПК)"
+                          : "Desktop Panel Layout (PC Only)"}
+                      </strong>
+                      <div className="setting-desc" style={{ maxWidth: "none" }}>
+                        {settings.language === "ru"
+                          ? "Переключение между новым дизайном macOS Dock (док снизу + статус сверху) и классическим видом."
+                          : "Switch between macOS Dock (bottom taskbar + top status strip) and Classic left-rail layout."}
+                      </div>
+                    </div>
+                    <div className="css-layout-pills">
+                      <button
+                        type="button"
+                        className={`css-layout-pill ${(settings.pcLayoutStyle ?? "macos-dock") === "macos-dock" ? "active" : ""}`}
+                        onClick={() =>
                           onUpdateSettings({
                             ...settings,
-                            theme: "vscode-dark-modern",
-                            accentColor: "#0078d4",
-                            uiBorderRadius: 2,
-                            uiDensity: "compact",
-                            backgroundImage: "",
-                            panelBlur: 0,
-                            customCssEnabled: true,
-                            customCss: preset.css,
-                          });
-                        } else {
-                          onUpdateSettings({
-                            ...settings,
-                            customCssEnabled: true,
-                            customCss: preset.css,
-                          });
+                            pcLayoutStyle: "macos-dock",
+                          })
                         }
-                      }}
-                    >
-                      <strong>{preset.label}</strong>
-                      <span>{preset.description}</span>
-                    </button>
-                  ))}
+                      >
+                        {settings.language === "ru"
+                          ? "macOS Dock (Снизу + Верх)"
+                          : "macOS Dock (Bottom + Top)"}
+                      </button>
+                      <button
+                        type="button"
+                        className={`css-layout-pill ${(settings.pcLayoutStyle ?? "macos-dock") === "classic" ? "active" : ""}`}
+                        onClick={() =>
+                          onUpdateSettings({
+                            ...settings,
+                            pcLayoutStyle: "classic",
+                          })
+                        }
+                      >
+                        {settings.language === "ru"
+                          ? "Классический (Слева + Низ)"
+                          : "Classic (Left + Bottom)"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="css-presets-grid">
+                  {CUSTOM_CSS_PRESETS.map((preset) => {
+                    const layoutMatches = preset.layoutStyle
+                      ? (settings.pcLayoutStyle ?? "macos-dock") === preset.layoutStyle
+                      : true;
+                    const isActivePreset =
+                      preset.id === "classic-velox"
+                        ? !settings.customCssEnabled &&
+                          (settings.pcLayoutStyle ?? "macos-dock") === "classic"
+                        : settings.customCssEnabled &&
+                          settings.customCss === preset.css &&
+                          layoutMatches;
+
+                    return (
+                      <button
+                        key={preset.id}
+                        className={`css-preset-card ${isActivePreset ? "active" : ""}`}
+                        onClick={() => {
+                          if (preset.id === "vscode-dark-modern") {
+                            onUpdateSettings({
+                              ...settings,
+                              pcLayoutStyle: "classic",
+                              theme: "vscode-dark-modern",
+                              accentColor: "#0078d4",
+                              uiBorderRadius: 2,
+                              uiDensity: "compact",
+                              backgroundImage: "",
+                              panelBlur: 0,
+                              customCssEnabled: true,
+                              customCss: preset.css,
+                            });
+                          } else if (preset.id === "classic-velox") {
+                            onUpdateSettings({
+                              ...settings,
+                              pcLayoutStyle: "classic",
+                              customCssEnabled: false,
+                              customCss: "",
+                            });
+                          } else {
+                            onUpdateSettings({
+                              ...settings,
+                              ...(preset.layoutStyle
+                                ? { pcLayoutStyle: preset.layoutStyle }
+                                : {}),
+                              customCssEnabled: true,
+                              customCss: preset.css,
+                            });
+                          }
+                        }}
+                      >
+                        <strong>{preset.label}</strong>
+                        <span>{preset.description}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="css-toolbar">

@@ -403,12 +403,48 @@ export const CUSTOM_CSS_PRESETS: Array<{
   id: string;
   label: string;
   description: string;
+  layoutStyle?: "macos-dock" | "classic";
   css: string;
 }> = [
+  {
+    id: "macos-dock",
+    label: "macOS Sequoia Dock (Dock + Top Bar)",
+    description: "Плавающий macOS док задач с увеличением иконок внизу + верхняя строка состояния (ПК).",
+    layoutStyle: "macos-dock",
+    css: `/* Velox macOS Sequoia Dock & Top Bar */
+.status-bar.status-bar-top {
+  height: 30px;
+  background: rgba(14, 17, 24, 0.86);
+  backdrop-filter: blur(20px) saturate(150%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.macos-dock {
+  background: rgba(19, 23, 33, 0.78);
+  backdrop-filter: blur(26px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.macos-dock-tile {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}`,
+  },
+  {
+    id: "classic-velox",
+    label: "Classic Rail (Панель слева + Снизу)",
+    description: "Возвращает классическую боковую панель слева и строку статуса внизу.",
+    layoutStyle: "classic",
+    css: `/* Classic Left Activity Bar + Bottom Status Bar */`,
+  },
   {
     id: "vscode-dark-modern",
     label: "VS Code Dark Modern (1:1)",
     description: "Pixel-accurate Visual Studio Code Dark Modern chrome: #181818/#1f1f1f surfaces, flat 35px tabs, 22px status bar, 48px activity bar, zero glass/glow.",
+    layoutStyle: "classic",
     css: `/* Visual Studio Code — Dark Modern (1:1 Replica) */
 :root {
   --bg-root: #181818 !important;

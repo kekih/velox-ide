@@ -4,6 +4,24 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-31
+
+### 🇷🇺 Русский (Только ПК Windows/Linux — Мобильная версия не затронута)
+- **Новый макет рабочего пространства на ПК: macOS Dock снизу + Top Status Bar ([ActivityBar.tsx](src/components/ActivityBar.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - Панель активностей (Explore, Search, Git, Outline, AI, MCP, Collab, Extensions, Эксперименты, Browser, Terminal, Open Folder, Guides, Настройки) перенесена вниз в виде центрированного **macOS Dock** с группировкой, разделителями, плавным увеличением по наведению (GPU `transform`), всплывающими подписями, точками активности и настройкой видимых иконок.
+  - Нижняя строка состояния (`VELOX`, выбор режима, проект, ветка, ошибки/предупреждения, `Ln/Col`, Discord RPC, Collab, Браузер, Терминал, Гайды, язык, статус обновлений и быстрые настройки) перенесена на **верхнюю грань** окна (`status-bar-top`, меню режимов раскрывается вниз).
+  - Убрана верхняя плашка уведомления об обновлении (`.update-banner`) на ПК для более чистого интерфейса — обновление доступно по кнопке в верхней строке состояния и во вкладке обновлений в Настройках.
+- **Переключение дизайна в «Настройки → Свой CSS-дизайн» ([SettingsView.tsx](src/components/SettingsView.tsx), [themes.ts](src/themes.ts), [settingsStore.ts](src/utils/settingsStore.ts)):**
+  - Добавлен переключатель расположения панелей ПК (`macOS Dock (Снизу + Верх)` / `Классический (Слева + Низ)`) и пресеты `macOS Sequoia Dock (Dock + Top Bar)`, `Classic Rail (Панель слева + Снизу)` и обновлённый `VS Code Dark Modern (1:1)` во вкладке **Свой CSS-дизайн**.
+
+### 🇺🇸 English (PC Windows/Linux Only — Mobile unchanged)
+- **New PC Workspace Chrome: Bottom macOS Dock + Top Status Bar ([ActivityBar.tsx](src/components/ActivityBar.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [App.tsx](src/App.tsx), [styles.css](src/styles.css)):**
+  - Moved the PC Activity Bar icons to a centered bottom **macOS-style Dock** with grouped sections, subtle dividers, GPU-accelerated hover magnification, floating tooltips, active indicator dots, and upward-opening Dock customization.
+  - Moved the Status Bar to the **top** of the window (`status-bar-top`, with downward-opening mode selector menu).
+  - Removed the redundant top `.update-banner` strip on PC while keeping update access in the top Status Bar pill and Settings.
+- **Switchable Layouts in Settings → Custom CSS Design ([SettingsView.tsx](src/components/SettingsView.tsx), [themes.ts](src/themes.ts), [settingsStore.ts](src/utils/settingsStore.ts)):**
+  - Added PC layout switching (`macOS Dock (Bottom + Top)` vs `Classic (Left + Bottom)`) and presets inside **Custom CSS Design**.
+
 ## [0.8.2] - 2026-12-31
 
 ### 🇷🇺 Русский (ПК Windows/Linux и Android 15+)

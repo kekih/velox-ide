@@ -26,6 +26,7 @@ import type { SidebarView, UiLanguage } from "../types";
 import { getStrings } from "../utils/i18n";
 
 interface ActivityBarProps {
+  variant?: "sidebar" | "dock";
   activeView: SidebarView;
   sidebarOpen: boolean;
   terminalOpen: boolean;
@@ -59,7 +60,20 @@ interface ActivityBarProps {
   onOpenGuides: () => void;
 }
 
+interface DockItemSpec {
+  id: string;
+  group: "main" | "lab" | "sys";
+  label: string;
+  icon: React.ReactNode;
+  active?: boolean;
+  runningDot?: boolean;
+  badge?: number;
+  accentTint?: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+}
+
 export function ActivityBar({
+  variant = "sidebar",
   activeView,
   sidebarOpen,
   terminalOpen,
@@ -93,15 +107,23 @@ export function ActivityBar({
   const barRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [popPos, setPopPos] = useState<{ left: number; top: number }>({
+  const [hoveredDockIdx, setHoveredDockIdx] = useState<number | null>(null);
+  const [popPos, setPopPos] = useState<{ left: number; top?: number; bottom?: number }>({
     left: 54,
     top: 80,
   });
 
   const isVisible = (id: string) => !hiddenIds.includes(id);
 
-  const openCustomizer = (anchorY?: number) => {
+  const openCustomizer = (anchorX?: number, anchorY?: number) => {
     const rect = barRef.current?.getBoundingClientRect();
+    if (variant === "dock") {
+      const centerX = anchorX ?? (rect ? rect.left + rect.width / 2 : window.innerWidth / 2);
+      const left = Math.max(12, Math.min(window.innerWidth - 260, centerX - 122));
+      setPopPos({ left, bottom: 82 });
+      setCustomizeOpen((v) => !v);
+      return;
+    }
     const isRightSide = rect ? rect.left > window.innerWidth / 2 : false;
     const left = rect
       ? isRightSide
@@ -165,6 +187,369 @@ export function ActivityBar({
     { id: "guides", label: isRu ? "Гайды / Справка" : "Guides" },
   ];
 
+  const renderCustomizerPopover = () =>
+    customizeOpen && onToggleHiddenId ? (
+      <div
+        ref={popRef}
+        className="activity-customize-popover"
+        style={{
+          left: `${popPos.left}px`,
+          ...(popPos.bottom !== undefined
+            ? { bottom: `${popPos.bottom}px`, top: "auto" }
+            : { top: `${popPos.top ?? 80}px` }),
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="activity-customize-head">
+          <strong>
+            {variant === "dock"
+              ? isRu
+                ? "Значки дока (macOS Dock)"
+                : "Dock Applications"
+              : isRu
+              ? "Кнопки боковой панели"
+              : "Activity Bar Buttons"}
+          </strong>
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            {onResetHiddenIds && hiddenIds.length > 0 && (
+              <button
+                type="button"
+                className="icon-mini-btn"
+                title={isRu ? "Показать все" : "Reset All"}
+                onClick={onResetHiddenIds}
+              >
+                <RotateCcw size={12} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-mini-btn"
+              onClick={() => setCustomizeOpen(false)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+
+        <div className="activity-customize-list">
+          {customizerItems.map((item) => {
+            const checked = isVisible(item.id);
+            return (
+              <label key={item.id} className="activity-customize-row">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => onToggleHiddenId(item.id)}
+                />
+                <span>{item.label}</span>
+                {item.badge && <small className="exp-badge">{item.badge}</small>}
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
+  if (variant === "dock") {
+    const dockItems: DockItemSpec[] = [];
+
+    if (isVisible("explorer")) {
+      dockItems.push({
+        id: "explorer",
+        group: "main",
+        label: s.explorerTooltip,
+        icon: <Files size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "explorer",
+        accentTint: "#60a5fa",
+        onClick: () => onSelectView("explorer"),
+      });
+    }
+    if (isVisible("search")) {
+      dockItems.push({
+        id: "search",
+        group: "main",
+        label: s.searchTooltip,
+        icon: <Search size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "search",
+        accentTint: "#93c5fd",
+        onClick: () => onSelectView("search"),
+      });
+    }
+    if (isVisible("git")) {
+      dockItems.push({
+        id: "git",
+        group: "main",
+        label: s.gitTooltip,
+        icon: <GitBranch size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "git",
+        badge: gitChangesCount,
+        accentTint: "#fb923c",
+        onClick: () => onSelectView("git"),
+      });
+    }
+    if (isVisible("outline")) {
+      dockItems.push({
+        id: "outline",
+        group: "main",
+        label: ideaMode ? "Структура (Alt+7)" : s.outlineTooltip,
+        icon: <Braces size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "outline",
+        accentTint: "#cbd5e1",
+        onClick: () => onSelectView("outline"),
+      });
+    }
+    if (ideaMode && isVisible("maven")) {
+      dockItems.push({
+        id: "maven",
+        group: "main",
+        label: s.mavenTooltip,
+        icon: <Package size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "maven",
+        accentTint: "#fb923c",
+        onClick: () => onSelectView("maven"),
+      });
+    }
+    if (pycharmMode && isVisible("python")) {
+      dockItems.push({
+        id: "python",
+        group: "main",
+        label: s.pythonTooltip,
+        icon: <Package size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "python",
+        accentTint: "#4ade80",
+        onClick: () => onSelectView("python"),
+      });
+    }
+    if (androidMode && isVisible("android")) {
+      dockItems.push({
+        id: "android",
+        group: "main",
+        label: s.androidTooltip,
+        icon: <Smartphone size={19} strokeWidth={1.7} color="#3ddc84" />,
+        active: sidebarOpen && activeView === "android",
+        accentTint: "#3ddc84",
+        onClick: () => onSelectView("android"),
+      });
+    }
+    if (isVisible("ai")) {
+      dockItems.push({
+        id: "ai",
+        group: "main",
+        label: s.aiTooltip,
+        icon: <Sparkles size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "ai",
+        runningDot: Boolean(aiRunning),
+        accentTint: "#818cf8",
+        onClick: () => onSelectView("ai"),
+      });
+    }
+    if (isVisible("mcp")) {
+      dockItems.push({
+        id: "mcp",
+        group: "main",
+        label: s.mcpTooltip,
+        icon: <Plug size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "mcp",
+        badge: mcpConnectedCount,
+        accentTint: "#38bdf8",
+        onClick: () => onSelectView("mcp"),
+      });
+    }
+    if (isVisible("collab")) {
+      dockItems.push({
+        id: "collab",
+        group: "main",
+        label: s.collabTooltip,
+        icon: <Users size={19} strokeWidth={1.7} color={collabActive ? "#4ade80" : undefined} />,
+        active: sidebarOpen && activeView === "collab",
+        runningDot: collabActive,
+        badge: collabBadgeCount,
+        accentTint: "#4ade80",
+        onClick: () => onSelectView("collab"),
+      });
+    }
+    if (isVisible("extensions")) {
+      dockItems.push({
+        id: "extensions",
+        group: "main",
+        label: isRu ? "Расширения (VS Code / SDK)" : "Extensions (VS Code / SDK)",
+        icon: <Blocks size={19} strokeWidth={1.7} />,
+        active: sidebarOpen && activeView === "extensions",
+        badge: extensionsCount,
+        accentTint: "#60a5fa",
+        onClick: () => onSelectView("extensions"),
+      });
+    }
+
+    if (experimentalDesktop?.canvas && onOpenExperimental && isVisible("exp-canvas")) {
+      dockItems.push({
+        id: "exp-canvas",
+        group: "lab",
+        label: isRu ? "Цифровая модель проекта (Canvas)" : "Project Digital Model (Canvas)",
+        icon: <Network size={18} strokeWidth={1.7} color="#a855f7" />,
+        accentTint: "#a855f7",
+        onClick: () => onOpenExperimental("canvas"),
+      });
+    }
+    if (experimentalDesktop?.alternatives && onOpenExperimental && isVisible("exp-alternatives")) {
+      dockItems.push({
+        id: "exp-alternatives",
+        group: "lab",
+        label: isRu ? "Альтернативные варианты" : "Alternative Implementations",
+        icon: <Wand2 size={18} strokeWidth={1.7} color="#a855f7" />,
+        accentTint: "#a855f7",
+        onClick: () => onOpenExperimental("alternatives"),
+      });
+    }
+    if (experimentalDesktop?.runtime && onOpenExperimental && isVisible("exp-runtime")) {
+      dockItems.push({
+        id: "exp-runtime",
+        group: "lab",
+        label: isRu ? "Карта работающего приложения (Runtime)" : "Live Runtime Map",
+        icon: <Activity size={18} strokeWidth={1.7} color="#38bdf8" />,
+        accentTint: "#38bdf8",
+        onClick: () => onOpenExperimental("runtime"),
+      });
+    }
+
+    if (isVisible("browser")) {
+      dockItems.push({
+        id: "browser",
+        group: "sys",
+        label: s.browserTooltip,
+        icon: <Globe size={19} strokeWidth={1.7} />,
+        active: browserActive,
+        accentTint: "#38bdf8",
+        onClick: () => onOpenBrowser(),
+      });
+    }
+    if (isVisible("terminal")) {
+      dockItems.push({
+        id: "terminal",
+        group: "sys",
+        label: s.terminalTooltip,
+        icon: <Terminal size={19} strokeWidth={1.7} />,
+        active: terminalOpen,
+        accentTint: "#4ade80",
+        onClick: () => onToggleTerminal(),
+      });
+    }
+    if (isVisible("open-folder")) {
+      dockItems.push({
+        id: "open-folder",
+        group: "sys",
+        label: s.openFolderTooltip,
+        icon: <FolderOpen size={19} strokeWidth={1.7} />,
+        accentTint: "#fbbf24",
+        onClick: () => onOpenFolder(),
+      });
+    }
+    if (isVisible("guides")) {
+      dockItems.push({
+        id: "guides",
+        group: "sys",
+        label: s.guidesTooltip,
+        icon: <BookOpen size={19} strokeWidth={1.7} />,
+        active: guidesActive,
+        accentTint: "#94a3b8",
+        onClick: () => onOpenGuides(),
+      });
+    }
+    if (onToggleHiddenId) {
+      dockItems.push({
+        id: "customize",
+        group: "sys",
+        label: isRu ? "Настроить док (показать / скрыть)" : "Customize Dock",
+        icon: <SlidersHorizontal size={17} strokeWidth={1.7} />,
+        active: customizeOpen,
+        accentTint: "#94a3b8",
+        onClick: (e) => openCustomizer(e.clientX, e.clientY),
+      });
+    }
+    dockItems.push({
+      id: "settings",
+      group: "sys",
+      label: s.settingsTooltip,
+      icon: <Settings size={19} strokeWidth={1.7} />,
+      active: settingsActive,
+      accentTint: "#94a3b8",
+      onClick: () => onOpenSettings(),
+    });
+
+    return (
+      <div className="macos-dock-stage">
+        <nav
+          ref={barRef}
+          className="activity-bar macos-dock"
+          aria-label="Dock"
+          onMouseLeave={() => setHoveredDockIdx(null)}
+          onContextMenu={(e) => {
+            if (!onToggleHiddenId) return;
+            e.preventDefault();
+            e.stopPropagation();
+            openCustomizer(e.clientX, e.clientY);
+          }}
+        >
+          {dockItems.map((item, idx) => {
+            const prev = idx > 0 ? dockItems[idx - 1] : null;
+            const showDivider = Boolean(prev && prev.group !== item.group);
+            const dist =
+              hoveredDockIdx === null ? 99 : Math.abs(idx - hoveredDockIdx);
+            const liftStyle: React.CSSProperties =
+              dist === 0
+                ? { transform: "translateY(-9px) scale(1.24)" }
+                : dist === 1
+                ? { transform: "translateY(-4px) scale(1.1)" }
+                : dist === 2
+                ? { transform: "translateY(-1.5px) scale(1.03)" }
+                : { transform: "translateY(0) scale(1)" };
+
+            return (
+              <div key={item.id} className="macos-dock-slot">
+                {showDivider && <span className="macos-dock-divider" aria-hidden="true" />}
+                <button
+                  type="button"
+                  className={`macos-dock-item ${item.active ? "active" : ""}`}
+                  style={liftStyle}
+                  onMouseEnter={() => setHoveredDockIdx(idx)}
+                  onClick={item.onClick}
+                  aria-label={item.label}
+                >
+                  <span className="macos-dock-tooltip">{item.label}</span>
+                  <span
+                    className="macos-dock-tile"
+                    style={
+                      item.active && item.accentTint
+                        ? {
+                            borderColor: `${item.accentTint}66`,
+                            backgroundColor: `${item.accentTint}1c`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {item.icon}
+                  </span>
+                  {item.badge != null && item.badge > 0 && (
+                    <span className="activity-badge dock-badge">
+                      {item.badge > 99 ? "99+" : item.badge}
+                    </span>
+                  )}
+                  {(item.active || item.runningDot) && (
+                    <span
+                      className={`macos-dock-dot ${item.runningDot ? "live" : ""}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </div>
+            );
+          })}
+          {renderCustomizerPopover()}
+        </nav>
+      </div>
+    );
+  }
+
   return (
     <aside
       ref={barRef}
@@ -174,7 +559,7 @@ export function ActivityBar({
         if (!onToggleHiddenId) return;
         e.preventDefault();
         e.stopPropagation();
-        openCustomizer(e.clientY);
+        openCustomizer(e.clientX, e.clientY);
       }}
     >
       <div className="activity-group">
@@ -388,7 +773,7 @@ export function ActivityBar({
         {onToggleHiddenId && (
           <button
             className={`activity-btn ${customizeOpen ? "active" : ""}`}
-            onClick={(e) => openCustomizer(e.clientY)}
+            onClick={(e) => openCustomizer(e.clientX, e.clientY)}
             title={
               isRu
                 ? "Настроить кнопки панели (показать / убрать)"
@@ -408,55 +793,7 @@ export function ActivityBar({
         </button>
       </div>
 
-      {customizeOpen && onToggleHiddenId && (
-        <div
-          ref={popRef}
-          className="activity-customize-popover"
-          style={{ left: `${popPos.left}px`, top: `${popPos.top}px` }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="activity-customize-head">
-            <strong>{isRu ? "Кнопки боковой панели" : "Activity Bar Buttons"}</strong>
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              {onResetHiddenIds && hiddenIds.length > 0 && (
-                <button
-                  type="button"
-                  className="icon-mini-btn"
-                  title={isRu ? "Показать все" : "Reset All"}
-                  onClick={onResetHiddenIds}
-                >
-                  <RotateCcw size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="icon-mini-btn"
-                onClick={() => setCustomizeOpen(false)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          </div>
-
-          <div className="activity-customize-list">
-            {customizerItems.map((item) => {
-              const checked = isVisible(item.id);
-              return (
-                <label key={item.id} className="activity-customize-row">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleHiddenId(item.id)}
-                  />
-                  <span>{item.label}</span>
-                  {item.badge && <small className="exp-badge">{item.badge}</small>}
-                </label>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {renderCustomizerPopover()}
     </aside>
   );
 }
-
