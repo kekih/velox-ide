@@ -398,7 +398,7 @@ export function ContextMenu({
             >
               <Network size={13} color="#a855f7" />
               <span>
-                {isRu ? "🧪 Цифровая модель (Canvas)" : "🧪 Project Architecture Canvas"}
+                {isRu ? "Цифровая модель (Canvas)" : "Project Architecture Canvas"}
               </span>
             </button>
           )}
@@ -412,7 +412,7 @@ export function ContextMenu({
             >
               <Wand2 size={13} color="#a855f7" />
               <span>
-                {isRu ? "🧪 Альтернативные варианты" : "🧪 Alternative Implementations"}
+                {isRu ? "Альтернативные варианты" : "Alternative Implementations"}
               </span>
             </button>
           )}
@@ -426,7 +426,7 @@ export function ContextMenu({
             >
               <Activity size={13} color="#38bdf8" />
               <span>
-                {isRu ? "🧪 Карта работы приложения" : "🧪 Live Runtime Twin"}
+                {isRu ? "Карта работы приложения" : "Live Runtime Twin"}
               </span>
             </button>
           )}

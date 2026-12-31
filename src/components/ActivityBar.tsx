@@ -311,8 +311,8 @@ export function ActivityBar({
             onClick={() => onOpenExperimental("canvas")}
             title={
               isRu
-                ? "🧪 Цифровая модель проекта (Obsidian Canvas · Эксперимент)"
-                : "🧪 Project Digital Model & Canvas (Experimental)"
+                ? "Цифровая модель проекта (Obsidian Canvas · Эксперимент)"
+                : "Project Digital Model & Canvas (Experimental)"
             }
           >
             <Network size={19} strokeWidth={1.75} color="#a855f7" />
@@ -324,8 +324,8 @@ export function ActivityBar({
             onClick={() => onOpenExperimental("alternatives")}
             title={
               isRu
-                ? "🧪 Альтернативные варианты реализации (Эксперимент)"
-                : "🧪 Alternative Implementations (Experimental)"
+                ? "Альтернативные варианты реализации (Эксперимент)"
+                : "Alternative Implementations (Experimental)"
             }
           >
             <Wand2 size={19} strokeWidth={1.75} color="#a855f7" />
@@ -337,8 +337,8 @@ export function ActivityBar({
             onClick={() => onOpenExperimental("runtime")}
             title={
               isRu
-                ? "🧪 Карта работающего приложения (Runtime Twin · Эксперимент)"
-                : "🧪 Live Application Runtime Map (Experimental)"
+                ? "Карта работающего приложения (Runtime Twin · Эксперимент)"
+                : "Live Application Runtime Map (Experimental)"
             }
           >
             <Activity size={19} strokeWidth={1.75} color="#38bdf8" />
@@ -459,3 +459,4 @@ export function ActivityBar({
     </aside>
   );
 }
+
