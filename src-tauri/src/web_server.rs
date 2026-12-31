@@ -129,6 +129,7 @@ fn detect_lan_ip() -> Option<String> {
     }
 }
 
+#[cfg(feature = "desktop")]
 fn ws_config() -> WebSocketConfig {
     let mut cfg = WebSocketConfig::default();
     cfg.max_message_size = Some(16 * 1024 * 1024);
