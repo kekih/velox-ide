@@ -1452,7 +1452,7 @@ pub(crate) fn exec_git_in_container_sync(
 
     let mut cfg_mount = cfg.clone();
     cfg_mount.mount_workspace = true;
-    let Ok(mut cmd) = prepare_base_proot_args(
+    let Ok((mut cmd, _)) = prepare_base_proot_args(
         app,
         &cfg_mount,
         &proxy_state,

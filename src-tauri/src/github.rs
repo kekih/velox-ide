@@ -99,7 +99,7 @@ impl GithubState {
         }
     }
 
-    fn load_or_read(&self, app: &AppHandle) -> Option<StoredGithubAuth> {
+    pub(crate) fn load_or_read(&self, app: &AppHandle) -> Option<StoredGithubAuth> {
         if let Ok(g) = self.auth.read() {
             if g.is_some() {
                 return g.clone();

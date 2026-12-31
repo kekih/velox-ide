@@ -785,39 +785,78 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
                 ai::ai_complete_fim(app.state::<proxy::ProxyState>(), req).await,
             )
         }
+        "ai_list_models" => to_json(
+            ai::ai_list_models(
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "provider")?,
+                s_opt(&args, "baseUrl").unwrap_or_default(),
+                s_opt(&args, "apiKey").unwrap_or_default(),
+            )
+            .await,
+        ),
+        "ai_web_search" => to_json(
+            ai::ai_web_search(
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "query")?,
+                args.get("maxResults").and_then(|v| v.as_u64()).map(|n| n as usize),
+            )
+            .await,
+        ),
+        "ai_fetch_webpage" => to_json(
+            ai::ai_fetch_webpage(
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "url")?,
+                args.get("maxChars").and_then(|v| v.as_u64()).map(|n| n as usize),
+            )
+            .await,
+        ),
         "ai_run_command" => to_json(
             ai::ai_run_command(s_opt(&args, "cwd"), s_req(&args, "command")?).await,
         ),
 
         // Git
-        "git_status" => to_json(git::git_status(s_req(&args, "rootPath")?)),
+        "git_status" => to_json(git::git_status(app.clone(), s_req(&args, "rootPath")?)),
         "git_diff" => to_json(git::git_diff(
+            app.clone(),
             s_req(&args, "rootPath")?,
             s_req(&args, "filePath")?,
             b_opt(&args, "staged", false),
         )),
         "git_stage" => to_json(git::git_stage(
+            app.clone(),
             s_req(&args, "rootPath")?,
             s_req(&args, "filePath")?,
         )),
         "git_unstage" => to_json(git::git_unstage(
+            app.clone(),
             s_req(&args, "rootPath")?,
             s_req(&args, "filePath")?,
         )),
-        "git_stage_all" => to_json(git::git_stage_all(s_req(&args, "rootPath")?)),
+        "git_stage_all" => to_json(git::git_stage_all(app.clone(), s_req(&args, "rootPath")?)),
         "git_discard" => to_json(git::git_discard(
+            app.clone(),
             s_req(&args, "rootPath")?,
             s_req(&args, "filePath")?,
             b_opt(&args, "untracked", false),
         )),
         "git_commit" => to_json(git::git_commit(
+            app.clone(),
+            app.state::<github::GithubState>(),
             s_req(&args, "rootPath")?,
             s_req(&args, "message")?,
             args.get("stageAll").and_then(|v| v.as_bool()),
         )),
-        "git_init" => to_json(git::git_init(s_req(&args, "rootPath")?)),
-        "git_pull" => to_json(git::git_pull(s_req(&args, "rootPath")?)),
-        "git_push" => to_json(git::git_push(s_req(&args, "rootPath")?)),
+        "git_init" => to_json(git::git_init(app.clone(), s_req(&args, "rootPath")?)),
+        "git_pull" => to_json(git::git_pull(
+            app.clone(),
+            app.state::<github::GithubState>(),
+            s_req(&args, "rootPath")?,
+        )),
+        "git_push" => to_json(git::git_push(
+            app.clone(),
+            app.state::<github::GithubState>(),
+            s_req(&args, "rootPath")?,
+        )),
 
         // GitHub Account & Repo Manager
         "github_auth_status" => Ok(serde_json::to_value(github::github_auth_status(
@@ -1175,11 +1214,55 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             app.state::<linux::LinuxState>(),
             s_req(&args, "runId")?,
         )),
+        "linux_list_running" => to_json(linux::linux_list_running(
+            app.state::<linux::LinuxState>(),
+        )),
+        "linux_diagnostics" => to_json(
+            linux::linux_diagnostics(
+                app.clone(),
+                app.state::<linux::LinuxState>(),
+                app.state::<proxy::ProxyState>(),
+                s_opt(&args, "distro"),
+            )
+            .await,
+        ),
+        "linux_bootstrap_dev" => to_json(
+            linux::linux_bootstrap_dev(
+                app.clone(),
+                app.state::<linux::LinuxState>(),
+                app.state::<proxy::ProxyState>(),
+                s_opt(&args, "distro"),
+                s_req(&args, "stack")?,
+            )
+            .await,
+        ),
+        "linux_apt_clean" => to_json(
+            linux::linux_apt_clean(
+                app.clone(),
+                app.state::<linux::LinuxState>(),
+                app.state::<proxy::ProxyState>(),
+                s_opt(&args, "distro"),
+            )
+            .await,
+        ),
         "linux_list_fs" => to_json(linux::linux_list_fs(
             app.clone(),
             app.state::<linux::LinuxState>(),
             s_opt(&args, "distro"),
             s_opt(&args, "subPath"),
+        )),
+        "linux_create_entry" => to_json(linux::linux_create_entry(
+            app.clone(),
+            app.state::<linux::LinuxState>(),
+            s_opt(&args, "distro"),
+            s_req(&args, "subPath")?,
+            b_opt(&args, "isDir", false),
+        )),
+        "linux_delete_entry" => to_json(linux::linux_delete_entry(
+            app.clone(),
+            app.state::<linux::LinuxState>(),
+            s_opt(&args, "distro"),
+            s_req(&args, "subPath")?,
         )),
 
         // Extensions
