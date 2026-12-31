@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::State;
+use crate::rt::State;
 
 #[cfg(not(target_os = "android"))]
 #[derive(Clone)]
@@ -441,7 +441,7 @@ impl DiscordRpcState {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn discord_rpc_update(
     state: State<'_, DiscordRpcState>,
     payload: DiscordRpcPayload,
@@ -473,7 +473,7 @@ pub fn discord_rpc_update(
     Ok(snap)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn discord_rpc_status(state: State<'_, DiscordRpcState>) -> Result<DiscordRpcStatus, String> {
     #[cfg(not(target_os = "android"))]
     {
@@ -490,7 +490,7 @@ pub fn discord_rpc_status(state: State<'_, DiscordRpcState>) -> Result<DiscordRp
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn discord_rpc_reconnect(state: State<'_, DiscordRpcState>) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {

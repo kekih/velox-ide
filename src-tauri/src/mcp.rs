@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::State;
+use crate::rt::State;
 
 use crate::proxy::{ProxyScope, ProxyState};
 
@@ -139,7 +139,7 @@ async fn send_mcp_request(
 
             let pending_clone = Arc::clone(pending);
             let method_owned = method.to_string();
-            tauri::async_runtime::spawn_blocking(move || {
+            crate::rt::async_runtime::spawn_blocking(move || {
                 match rx.recv_timeout(Duration::from_secs(20)) {
                     Ok(resp) => {
                         if let Some(err) = resp.get("error") {
@@ -238,7 +238,7 @@ async fn send_mcp_notification(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn mcp_connect(
     state: State<'_, McpState>,
     proxy_state: State<'_, ProxyState>,
@@ -413,7 +413,7 @@ pub async fn mcp_connect(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn mcp_disconnect(state: State<'_, McpState>, server_id: String) -> Result<(), String> {
     let removed = {
         let mut servers = state
@@ -432,7 +432,7 @@ pub fn mcp_disconnect(state: State<'_, McpState>, server_id: String) -> Result<(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn mcp_list_servers(state: State<'_, McpState>) -> Result<Vec<McpServerSnapshot>, String> {
     let servers = state
         .servers
@@ -452,7 +452,7 @@ pub fn mcp_list_servers(state: State<'_, McpState>) -> Result<Vec<McpServerSnaps
         .collect())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn mcp_call_tool(
     state: State<'_, McpState>,
     proxy_state: State<'_, ProxyState>,
@@ -483,7 +483,7 @@ pub async fn mcp_call_tool(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn mcp_read_resource(
     state: State<'_, McpState>,
     proxy_state: State<'_, ProxyState>,

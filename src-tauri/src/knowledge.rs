@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use crate::rt::{AppHandle, Manager};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +85,7 @@ fn write_entries_file(path: &Path, items: &[KnowledgeEntry]) -> Result<(), Strin
     fs::write(path, json).map_err(|e| format!("Failed writing KB file: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn kb_list(
     app: AppHandle,
     workspace_path: Option<String>,
@@ -108,7 +108,7 @@ pub fn kb_list(
     Ok(all)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn kb_upsert(
     app: AppHandle,
     workspace_path: Option<String>,
@@ -161,7 +161,7 @@ pub fn kb_upsert(
     Ok(entry)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn kb_delete(
     app: AppHandle,
     workspace_path: Option<String>,
@@ -183,7 +183,7 @@ pub fn kb_delete(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn kb_search(
     app: AppHandle,
     workspace_path: Option<String>,
@@ -237,7 +237,7 @@ pub fn kb_search(
     Ok(scored.into_iter().take(max_items).map(|(_, e)| e).collect())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn kb_import_file(
     app: AppHandle,
     workspace_path: Option<String>,

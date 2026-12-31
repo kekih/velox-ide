@@ -1,24 +1,27 @@
-mod ai;
-mod android;
-mod antigravity;
-mod collab;
-mod discord_rpc;
-mod experimental;
-mod extensions;
-mod fs_ops;
-mod git;
-mod github;
-mod java;
-mod knowledge;
-mod linux;
-mod lsp;
-mod mcp;
-mod proxy;
-mod python;
-mod settings;
-mod terminal;
-mod updater;
-mod web_server;
+pub mod ai;
+pub mod android;
+pub mod antigravity;
+pub mod collab;
+pub mod discord_rpc;
+pub mod experimental;
+pub mod extensions;
+pub mod fs_ops;
+pub mod git;
+pub mod github;
+pub mod java;
+pub mod knowledge;
+pub mod linux;
+pub mod lsp;
+pub mod mcp;
+pub mod proxy;
+pub mod python;
+pub mod rt;
+#[cfg(feature = "server")]
+pub mod server_security;
+pub mod settings;
+pub mod terminal;
+pub mod updater;
+pub mod web_server;
 
 use ai::AiState;
 use android::AndroidRunState;
@@ -35,6 +38,31 @@ use python::PythonRunState;
 use terminal::PtyState;
 use web_server::WebServerState;
 
+#[cfg(feature = "server")]
+pub fn init_headless_app(
+    data_dir: std::path::PathBuf,
+    default_workspace: Option<std::path::PathBuf>,
+) -> crate::rt::AppHandle {
+    use crate::rt::Manager;
+    let app = crate::rt::AppHandle::new(data_dir, default_workspace);
+    app.manage(PtyState::new());
+    app.manage(LspState::new());
+    app.manage(AiState::new());
+    app.manage(McpState::new());
+    app.manage(ProxyState::new());
+    app.manage(CollabState::new());
+    app.manage(JavaRunState::new());
+    app.manage(PythonRunState::new());
+    app.manage(AndroidRunState::new());
+    app.manage(GithubState::new());
+    app.manage(WebServerState::new());
+    app.manage(LinuxState::new());
+    app.manage(ExperimentalRuntimeState::new());
+    app.manage(DiscordRpcState::new());
+    app
+}
+
+#[cfg(feature = "desktop")]
 #[tauri::command]
 fn webview_set_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<(), String> {
     let clamped = scale.clamp(0.5, 2.5);
@@ -47,6 +75,7 @@ fn webview_set_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()

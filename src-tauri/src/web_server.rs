@@ -5,7 +5,7 @@ use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Listener, Manager, State};
+use crate::rt::{AppHandle, Listener, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
@@ -132,7 +132,7 @@ fn ws_config() -> WebSocketConfig {
     cfg
 }
 
-fn attach_event_forwarders(app: &AppHandle, event_tx: &broadcast::Sender<String>) {
+pub fn attach_event_forwarders(app: &AppHandle, event_tx: &broadcast::Sender<String>) {
     let events = [
         "ai-stream",
         "pty-output",
@@ -169,17 +169,17 @@ fn attach_event_forwarders(app: &AppHandle, event_tx: &broadcast::Sender<String>
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn web_server_is_supported() -> bool {
     cfg!(target_os = "android")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn web_server_status(state: State<'_, WebServerState>) -> Result<WebServerStatus, String> {
     Ok(state.snapshot())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn web_server_stop(state: State<'_, WebServerState>) -> Result<WebServerStatus, String> {
     if let Ok(mut g) = state.inner.write() {
         if let Some(tx) = g.stop_tx.take() {
@@ -192,7 +192,8 @@ pub fn web_server_stop(state: State<'_, WebServerState>) -> Result<WebServerStat
     Ok(state.snapshot())
 }
 
-#[tauri::command]
+#[cfg(feature = "desktop")]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn web_server_start(
     app: AppHandle,
     state: State<'_, WebServerState>,
@@ -259,7 +260,7 @@ pub async fn web_server_start(
     let event_tx = state.event_tx.clone();
     let clients_counter = Arc::clone(&state.active_clients);
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::async_runtime::spawn(async move {
         let mut stop = stop_rx;
         loop {
             tokio::select! {
@@ -277,7 +278,7 @@ pub async fn web_server_start(
                     let tok_c = Arc::clone(&expected_token);
                     let ev_tx = event_tx.clone();
                     let counter = Arc::clone(&clients_counter);
-                    tauri::async_runtime::spawn(async move {
+                    crate::rt::async_runtime::spawn(async move {
                         handle_connection(stream, app_c, tok_c, ev_tx, counter).await;
                     });
                 }
@@ -373,6 +374,7 @@ fn is_authorized(path_and_query: &str, headers_raw: &str, expected: &str) -> boo
     false
 }
 
+#[cfg(feature = "desktop")]
 async fn write_http_response(
     stream: &mut TcpStream,
     status: &str,
@@ -393,6 +395,7 @@ async fn write_http_response(
     let _ = stream.flush().await;
 }
 
+#[cfg(feature = "desktop")]
 async fn handle_connection(
     mut stream: TcpStream,
     app: AppHandle,
@@ -677,7 +680,7 @@ fn to_json<T: Serialize>(res: Result<T, String>) -> Result<Value, String> {
     res.and_then(|v| serde_json::to_value(v).map_err(|e| format!("Serialize error: {e}")))
 }
 
-async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
+pub async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
     match cmd {
         // FS operations
         "list_directory" => to_json(fs_ops::list_directory(s_req(&args, "dirPath")?)),
@@ -1053,16 +1056,142 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
                 .await,
         ),
 
-        // Java / Python / Android inspectors
-        "java_decompile_supported" => to_json(Ok(false)),
+        // LSP Language Servers
+        "lsp_start" => to_json(lsp::lsp_start(
+            app.clone(),
+            app.state::<lsp::LspState>(),
+            s_req(&args, "serverKey")?,
+            s_req(&args, "rootPath")?,
+            s_req(&args, "rootUri")?,
+            s_req(&args, "command")?,
+            from_json(args.get("args").cloned().unwrap_or(json!([])))?,
+        )),
+        "lsp_stop" => to_json(lsp::lsp_stop(
+            app.state::<lsp::LspState>(),
+            s_req(&args, "serverKey")?,
+        )),
+        "lsp_status" => to_json(lsp::lsp_status(app.state::<lsp::LspState>())),
+        "lsp_notify" => to_json(lsp::lsp_notify(
+            app.state::<lsp::LspState>(),
+            s_req(&args, "serverKey")?,
+            s_req(&args, "method")?,
+            args.get("params").cloned().unwrap_or(json!({})),
+        )),
+        "lsp_request" => to_json(
+            lsp::lsp_request(
+                app.state::<lsp::LspState>(),
+                s_req(&args, "serverKey")?,
+                s_req(&args, "method")?,
+                args.get("params").cloned().unwrap_or(json!({})),
+                args.get("timeoutMs").and_then(|v| v.as_u64()),
+            )
+            .await,
+        ),
+
+        // Antigravity
+        "agy_get_status" => to_json(
+            crate::antigravity::agy_get_status(
+                app.state::<proxy::ProxyState>(),
+                args.get("includeUsage").and_then(|v| v.as_bool()),
+            )
+            .await,
+        ),
+        "agy_login" => to_json(crate::antigravity::agy_login(app.state::<proxy::ProxyState>()).await),
+        "agy_logout" => {
+            to_json(crate::antigravity::agy_logout(app.state::<proxy::ProxyState>()).await)
+        }
+        "agy_list_models" => to_json(
+            crate::antigravity::agy_list_models(app.state::<proxy::ProxyState>()).await,
+        ),
+
+        // Extra GitHub flows
+        "github_import_gh_cli" => to_json(
+            github::github_import_gh_cli(
+                app.clone(),
+                app.state::<github::GithubState>(),
+                app.state::<proxy::ProxyState>(),
+            )
+            .await,
+        ),
+        "github_auto_connect" => to_json(
+            github::github_auto_connect(
+                app.clone(),
+                app.state::<github::GithubState>(),
+                app.state::<proxy::ProxyState>(),
+                b_opt(&args, "allowInteractive", true),
+            )
+            .await,
+        ),
+        "github_device_start" => to_json(
+            github::github_device_start(
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "clientId")?,
+            )
+            .await,
+        ),
+        "github_device_poll" => to_json(
+            github::github_device_poll(
+                app.clone(),
+                app.state::<github::GithubState>(),
+                app.state::<proxy::ProxyState>(),
+                s_req(&args, "clientId")?,
+                s_req(&args, "deviceCode")?,
+            )
+            .await,
+        ),
+
+        // Java / Python / Android inspectors & runners
+        "java_decompile_supported" => to_json(Ok(java::java_decompile_supported())),
         "java_inspect_project" => to_json(Ok(java::java_inspect_project(
             s_opt(&args, "workspacePath"),
             s_opt(&args, "javaHomeOverride"),
         ))),
+        "java_create_project" => to_json(java::java_create_project(
+            s_req(&args, "parentDir")?,
+            s_req(&args, "projectName")?,
+            s_req(&args, "groupId")?,
+            s_req(&args, "template")?,
+            from_json(args.get("minecraft").cloned().unwrap_or(json!(null)))?,
+        )),
+        "java_run_action" => to_json(java::java_run_action(
+            app.clone(),
+            app.state::<java::JavaRunState>(),
+            s_req(&args, "runId")?,
+            s_req(&args, "workspacePath")?,
+            s_req(&args, "actionKind")?,
+            s_opt(&args, "target"),
+            s_opt(&args, "extraArgs"),
+            s_opt(&args, "javaHomeOverride"),
+        )),
+        "java_stop_run" => to_json(java::java_stop_run(
+            app.state::<java::JavaRunState>(),
+            s_req(&args, "runId")?,
+        )),
         "python_inspect_project" => to_json(Ok(python::python_inspect_project(
             s_opt(&args, "workspacePath"),
             s_opt(&args, "pythonPathOverride"),
         ))),
+        "python_create_project" => to_json(python::python_create_project(
+            s_req(&args, "parentDir")?,
+            s_req(&args, "projectName")?,
+            s_req(&args, "template")?,
+            b_opt(&args, "createVenv", false),
+            s_opt(&args, "pythonPathOverride"),
+        )),
+        "python_run_action" => to_json(python::python_run_action(
+            app.clone(),
+            app.state::<python::PythonRunState>(),
+            s_req(&args, "runId")?,
+            s_req(&args, "workspacePath")?,
+            s_req(&args, "actionKind")?,
+            s_opt(&args, "target"),
+            s_opt(&args, "extraArgs"),
+            s_opt(&args, "pythonPathOverride"),
+        )),
+        "python_stop_run" => to_json(python::python_stop_run(
+            app.state::<python::PythonRunState>(),
+            s_req(&args, "runId")?,
+        )),
         "android_inspect_project" => to_json(
             android::android_inspect_project(
                 s_opt(&args, "workspacePath"),
@@ -1070,6 +1199,28 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             )
             .await,
         ),
+        "android_create_project" => to_json(android::android_create_project(
+            s_req(&args, "parentDir")?,
+            s_req(&args, "projectName")?,
+            s_req(&args, "packageName")?,
+            s_req(&args, "template")?,
+            args.get("minSdk").and_then(|v| v.as_u64()).unwrap_or(24) as u32,
+        )),
+        "android_run_action" => to_json(android::android_run_action(
+            app.clone(),
+            app.state::<android::AndroidRunState>(),
+            s_req(&args, "runId")?,
+            s_opt(&args, "workspacePath"),
+            s_req(&args, "actionKind")?,
+            s_opt(&args, "target"),
+            s_opt(&args, "deviceSerial"),
+            s_opt(&args, "extraArgs"),
+            s_opt(&args, "androidSdkOverride"),
+        )),
+        "android_stop_run" => to_json(android::android_stop_run(
+            app.state::<android::AndroidRunState>(),
+            s_req(&args, "runId")?,
+        )),
 
         // Collaboration
         "collab_status" => to_json(collab::collab_status(app.state::<collab::CollabState>()).await),
@@ -1077,6 +1228,46 @@ async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, 
             collab::collab_stop(app.clone(), app.state::<collab::CollabState>()).await;
             Ok(json!(null))
         }
+        "collab_host_start" => to_json(
+            collab::collab_host_start(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "workspacePath")?,
+                s_req(&args, "displayName")?,
+                args.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16,
+                s_req(&args, "token")?,
+                s_req(&args, "accessMode")?,
+                from_json(args.get("allowedPaths").cloned().unwrap_or(json!([])))?,
+            )
+            .await,
+        ),
+        "collab_host_update_acl" => to_json(
+            collab::collab_host_update_acl(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "accessMode")?,
+                from_json(args.get("allowedPaths").cloned().unwrap_or(json!([])))?,
+                from_json(args.get("memberOverrides").cloned().unwrap_or(json!([])))?,
+            )
+            .await,
+        ),
+        "collab_join" => to_json(
+            collab::collab_join(
+                app.clone(),
+                app.state::<collab::CollabState>(),
+                s_req(&args, "url")?,
+                s_req(&args, "displayName")?,
+                s_req(&args, "token")?,
+            )
+            .await,
+        ),
+        "collab_request_file" => to_json(
+            collab::collab_request_file(
+                app.state::<collab::CollabState>(),
+                s_req(&args, "relPath")?,
+            )
+            .await,
+        ),
         "collab_send_chat" => to_json(
             collab::collab_send_chat(
                 app.clone(),

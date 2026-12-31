@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use crate::rt::{AppHandle, Manager};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,7 +295,7 @@ fn read_extension_dir(dir: &Path, disabled: &HashSet<String>) -> Option<Extensio
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_list(app: AppHandle) -> Result<Vec<ExtensionRecord>, String> {
     let root = extensions_root(&app)?;
     let disabled = load_disabled_ids(&root);
@@ -314,7 +314,7 @@ pub fn ext_list(app: AppHandle) -> Result<Vec<ExtensionRecord>, String> {
     Ok(list)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_install_bundle(
     app: AppHandle,
     manifest_json: String,
@@ -356,7 +356,7 @@ pub fn ext_install_bundle(
         .ok_or_else(|| "Installed extension failed manifest validation".to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_create_template(
     app: AppHandle,
     id: String,
@@ -447,7 +447,7 @@ async function activate(velox) {{
     ext_install_bundle(app, manifest.to_string(), code, Some(readme))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_import_package(app: AppHandle, source_path: String) -> Result<ExtensionRecord, String> {
     let src = PathBuf::from(source_path.trim());
     if !src.exists() {
@@ -547,7 +547,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_set_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
     let safe_id = sanitize_ext_id(&id)?;
     let root = extensions_root(&app)?;
@@ -560,7 +560,7 @@ pub fn ext_set_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), 
     save_disabled_ids(&root, &disabled)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ext_uninstall(app: AppHandle, id: String) -> Result<(), String> {
     let safe_id = sanitize_ext_id(&id)?;
     let root = extensions_root(&app)?;

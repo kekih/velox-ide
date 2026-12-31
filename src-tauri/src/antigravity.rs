@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, State};
+use crate::rt::{AppHandle, State};
 
 use crate::ai::{emit_stream_event, AiChatRequest};
 use crate::proxy::{normalize_proxy_url, ProxyScope, ProxyState};
@@ -251,25 +251,25 @@ fn run_agy_status_sync(proxy_state: &ProxyState, include_usage: bool) -> Antigra
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agy_get_status(
     proxy_state: State<'_, ProxyState>,
     include_usage: Option<bool>,
 ) -> Result<AntigravityStatus, String> {
     let proxy_clone = ProxyState::from_config(proxy_state.get_config());
     let with_usage = include_usage.unwrap_or(true);
-    tauri::async_runtime::spawn_blocking(move || run_agy_status_sync(&proxy_clone, with_usage))
+    crate::rt::async_runtime::spawn_blocking(move || run_agy_status_sync(&proxy_clone, with_usage))
         .await
         .map_err(|e| format!("Antigravity status task failed: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agy_login(proxy_state: State<'_, ProxyState>) -> Result<AntigravityStatus, String> {
     let Some(bin) = resolve_agy_binary() else {
         return Err("Antigravity CLI (agy) не найден в PATH".to_string());
     };
     let proxy_clone = ProxyState::from_config(proxy_state.get_config());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("login");
         apply_proxy_env(&mut cmd, &proxy_clone);
@@ -315,13 +315,13 @@ pub async fn agy_login(proxy_state: State<'_, ProxyState>) -> Result<Antigravity
     .map_err(|e| format!("Antigravity login task failed: {e}"))?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agy_logout(proxy_state: State<'_, ProxyState>) -> Result<AntigravityStatus, String> {
     let Some(bin) = resolve_agy_binary() else {
         return Err("Antigravity CLI (agy) не найден в PATH".to_string());
     };
     let proxy_clone = ProxyState::from_config(proxy_state.get_config());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("logout");
         apply_proxy_env(&mut cmd, &proxy_clone);
@@ -463,13 +463,13 @@ pub fn curated_antigravity_models() -> Vec<AiModelEntry> {
     ]
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agy_list_models(proxy_state: State<'_, ProxyState>) -> Result<Vec<AiModelEntry>, String> {
     let Some(bin) = resolve_agy_binary() else {
         return Ok(Vec::new());
     };
     let proxy_clone = ProxyState::from_config(proxy_state.get_config());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::async_runtime::spawn_blocking(move || {
         let status = run_agy_status_sync(&proxy_clone, false);
         if !status.cli_available || !status.signed_in {
             return Vec::new();
@@ -541,7 +541,7 @@ pub async fn run_agy_stream(
         return Ok(());
     }
 
-    let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    let res = crate::rt::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let mut cmd = Command::new(&bin);
         cmd.arg("-p").arg(&prompt_text);
         cmd.args(["--output-format", "stream-json"]);

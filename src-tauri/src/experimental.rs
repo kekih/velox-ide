@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::State;
+use crate::rt::State;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -152,7 +152,7 @@ fn normalize_sep(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_detect_workspace_mode(root_path: String) -> Result<DetectedWorkspaceMode, String> {
     let root = Path::new(&root_path);
     if !root.is_dir() {
@@ -592,7 +592,7 @@ fn resolve_import_to_node<'a>(
     None
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectureGraph, String> {
     let root = Path::new(&root_path);
     if !root.is_dir() {
@@ -867,7 +867,7 @@ pub fn exp_analyze_project_graph(root_path: String) -> Result<ProjectArchitectur
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_export_obsidian_canvas(
     root_path: String,
     target_path: Option<String>,
@@ -885,7 +885,7 @@ pub fn exp_export_obsidian_canvas(
     Ok(normalize_sep(&out_path))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn exp_runtime_start(state: State<'_, ExperimentalRuntimeState>) -> Result<u16, String> {
     if let Ok(running) = state.collector_running.lock() {
         if *running {
@@ -985,7 +985,7 @@ pub async fn exp_runtime_start(state: State<'_, ExperimentalRuntimeState>) -> Re
     Ok(port)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_runtime_stop(state: State<'_, ExperimentalRuntimeState>) -> Result<(), String> {
     if let Ok(mut guard) = state.shutdown_tx.lock() {
         if let Some(tx) = guard.take() {
@@ -1001,7 +1001,7 @@ pub fn exp_runtime_stop(state: State<'_, ExperimentalRuntimeState>) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_runtime_clear(state: State<'_, ExperimentalRuntimeState>) -> Result<(), String> {
     if let Ok(mut guard) = state.spans.lock() {
         guard.clear();
@@ -1009,7 +1009,7 @@ pub fn exp_runtime_clear(state: State<'_, ExperimentalRuntimeState>) -> Result<(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn exp_runtime_emit_demo(
     state: State<'_, ExperimentalRuntimeState>,
     modules: Option<Vec<String>>,
@@ -1155,7 +1155,7 @@ fn inspect_pc_processes(root_path: &str) -> Vec<RuntimeProcessInfo> {
     results
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn exp_runtime_poll(
     state: State<'_, ExperimentalRuntimeState>,
     root_path: Option<String>,

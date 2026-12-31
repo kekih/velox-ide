@@ -5,7 +5,11 @@ import {
   isTauriRuntime,
   isVeloxWebClient,
   listenEvent as listen,
+  loginProxySso,
+  loginTailscaleSso,
   loginWebPassword,
+  logoutWebSession,
+  type WebPingResult,
 } from "./api/bridge";
 import {
   BookOpen,
@@ -325,6 +329,7 @@ export function App() {
   const [isAndroidNative, setIsAndroidNative] = useState(false);
   const isWebClient = isVeloxWebClient();
   const [webAuthRequired, setWebAuthRequired] = useState(false);
+  const [webPingInfo, setWebPingInfo] = useState<WebPingResult | null>(null);
   const [webPasswordInput, setWebPasswordInput] = useState("");
   const [webAuthError, setWebAuthError] = useState("");
   const [viewportWidth, setViewportWidth] = useState(() =>
@@ -524,14 +529,27 @@ export function App() {
     if (isVeloxWebClient()) {
       void checkWebPing()
         .then((res) => {
+          setWebPingInfo(res);
           if (!res.authorized) {
             setWebAuthRequired(true);
+          } else if (!localStorage.getItem("velox.lastWorkspace")) {
+            void fsApi
+              .getMobileProjectsRoot()
+              .then((root) => setWorkspacePath(root))
+              .catch(() => {});
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          setWebAuthError(String(err));
+        });
     }
 
-    const onWebAuthReq = () => setWebAuthRequired(true);
+    const onWebAuthReq = () => {
+      setWebAuthRequired(true);
+      void checkWebPing()
+        .then((res) => setWebPingInfo(res))
+        .catch(() => {});
+    };
     window.addEventListener("velox-web-auth-required", onWebAuthReq);
 
     if (isTauriRuntime() && localStorage.getItem("velox.webAutoStart") === "1") {
@@ -3974,19 +3992,11 @@ export function App() {
     ]
   );
 
-  const handleWebAuthSubmit = useCallback(async () => {
-    setWebAuthError("");
-    const ok = await loginWebPassword(webPasswordInput).catch(() => false);
-    if (!ok) {
-      setWebAuthError(
-        settings.language === "ru"
-          ? "Неверный пароль или токен доступа."
-          : "Invalid password or access token."
-      );
-      return;
-    }
+  const completeWebLogin = useCallback(async () => {
     setWebAuthRequired(false);
     setWebPasswordInput("");
+    const pingRes = await checkWebPing().catch(() => null);
+    if (pingRes) setWebPingInfo(pingRes);
     const loaded = await loadPersistedSettings().catch(() => settings);
     setSettings(loaded);
     applyThemeToDocument(loaded);
@@ -3998,7 +4008,47 @@ export function App() {
         .catch(() => {});
     }
     setRefreshToken((t) => t + 1);
-  }, [webPasswordInput, settings, workspacePath]);
+  }, [settings, workspacePath]);
+
+  const handleWebAuthSubmit = useCallback(async () => {
+    setWebAuthError("");
+    const ok = await loginWebPassword(webPasswordInput).catch(() => false);
+    if (!ok) {
+      setWebAuthError(
+        settings.language === "ru"
+          ? "Неверный пароль или токен доступа."
+          : "Invalid password or access token."
+      );
+      return;
+    }
+    await completeWebLogin();
+  }, [webPasswordInput, settings.language, completeWebLogin]);
+
+  const handleTailscaleSso = useCallback(async () => {
+    setWebAuthError("");
+    const res = await loginTailscaleSso().catch((err) => ({
+      ok: false,
+      error: String(err),
+    }));
+    if (!res.ok) {
+      setWebAuthError(res.error || "Tailscale SSO failed");
+      return;
+    }
+    await completeWebLogin();
+  }, [completeWebLogin]);
+
+  const handleProxySso = useCallback(async () => {
+    setWebAuthError("");
+    const res = await loginProxySso().catch((err) => ({
+      ok: false,
+      error: String(err),
+    }));
+    if (!res.ok) {
+      setWebAuthError(res.error || "Proxy SSO failed");
+      return;
+    }
+    await completeWebLogin();
+  }, [completeWebLogin]);
 
   return (
     <div
@@ -4044,40 +4094,122 @@ export function App() {
       {webAuthRequired && (
         <div className="velox-web-login-overlay">
           <div className="velox-web-login-card">
-            <div className="velox-web-login-badge">VELOX WEB · CODE-SERVER</div>
+            <div className="velox-web-login-top">
+              <div className="velox-web-login-badge">
+                {webPingInfo?.mode === "velox-server"
+                  ? "VELOX SERVER · VPS/VDS"
+                  : "VELOX WEB · CODE-SERVER"}
+              </div>
+              {webPingInfo?.clientNetwork && (
+                <div className="velox-web-net-pill">
+                  {webPingInfo.clientNetwork === "tailscale"
+                    ? `Tailscale${webPingInfo.clientIp ? ` · ${webPingInfo.clientIp}` : ""}`
+                    : webPingInfo.clientNetwork === "loopback"
+                    ? "Localhost"
+                    : `LAN${webPingInfo.clientIp ? ` · ${webPingInfo.clientIp}` : ""}`}
+                </div>
+              )}
+            </div>
             <h2>
               {settings.language === "ru"
                 ? "Вход в Velox IDE (Браузер)"
-                : "Sign In to Velox Web IDE"}
+                : "Sign In to Velox IDE"}
             </h2>
             <p className="setting-desc">
-              {settings.language === "ru"
-                ? "Введите пароль или токен из вкладки «Настройки → Velox Web» на вашем телефоне."
-                : "Enter the access password/token from Settings → Velox Web on your phone."}
+              {webPingInfo?.mode === "velox-server"
+                ? settings.language === "ru"
+                  ? "Доступ разрешён только через локальную сеть и Tailscale. Войдите через SSO или пароль сервера."
+                  : "Restricted to Local Network & Tailscale. Sign in with SSO or your server password."
+                : settings.language === "ru"
+                ? "Введите пароль или токен доступа для входа в браузерную версию Velox IDE."
+                : "Enter your access password or token to unlock Velox IDE."}
             </p>
-            <input
-              type="password"
-              className="setting-text-input"
-              placeholder={
-                settings.language === "ru" ? "Пароль / токен..." : "Password / token..."
-              }
-              value={webPasswordInput}
-              autoFocus
-              onChange={(e) => setWebPasswordInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleWebAuthSubmit();
-              }}
-            />
+
+            {(webPingInfo?.sso?.oidcEnabled ||
+              (webPingInfo?.sso?.tailscaleSsoEnabled &&
+                webPingInfo?.sso?.tailscaleEligible) ||
+              webPingInfo?.sso?.proxySsoEnabled) && (
+              <div className="velox-web-sso-stack">
+                {webPingInfo?.sso?.tailscaleSsoEnabled &&
+                  webPingInfo?.sso?.tailscaleEligible && (
+                    <button
+                      type="button"
+                      className="velox-sso-btn tailscale"
+                      onClick={() => void handleTailscaleSso()}
+                    >
+                      {settings.language === "ru"
+                        ? "Войти через Tailscale SSO"
+                        : "Sign in with Tailscale SSO"}
+                    </button>
+                  )}
+                {webPingInfo?.sso?.oidcEnabled && (
+                  <button
+                    type="button"
+                    className="velox-sso-btn oidc"
+                    onClick={() =>
+                      window.location.assign("/api/velox/sso/oidc/login")
+                    }
+                  >
+                    {settings.language === "ru"
+                      ? `Войти через ${webPingInfo.sso.oidcProviderName || "OIDC SSO"}`
+                      : `Sign in with ${webPingInfo.sso.oidcProviderName || "OIDC SSO"}`}
+                  </button>
+                )}
+                {webPingInfo?.sso?.proxySsoEnabled && (
+                  <button
+                    type="button"
+                    className="velox-sso-btn"
+                    onClick={() => void handleProxySso()}
+                  >
+                    {settings.language === "ru"
+                      ? "Войти через Proxy SSO"
+                      : "Sign in with Trusted Proxy SSO"}
+                  </button>
+                )}
+                {webPingInfo?.sso?.passwordEnabled !== false && (
+                  <div className="velox-login-divider">
+                    <span>
+                      {settings.language === "ru"
+                        ? "или пароль сервера"
+                        : "or server password"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {webPingInfo?.sso?.passwordEnabled !== false && (
+              <>
+                <input
+                  type="password"
+                  className="setting-text-input"
+                  placeholder={
+                    settings.language === "ru"
+                      ? "Пароль / токен..."
+                      : "Password / token..."
+                  }
+                  value={webPasswordInput}
+                  autoFocus
+                  onChange={(e) => setWebPasswordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleWebAuthSubmit();
+                  }}
+                />
+                <button
+                  className="primary-btn full-width"
+                  disabled={!webPasswordInput.trim()}
+                  onClick={() => void handleWebAuthSubmit()}
+                >
+                  {settings.language === "ru"
+                    ? "Войти по паролю"
+                    : "Sign In with Password"}
+                </button>
+              </>
+            )}
+
             {webAuthError && (
               <div className="update-error-text">{webAuthError}</div>
             )}
-            <button
-              className="primary-btn full-width"
-              disabled={!webPasswordInput.trim()}
-              onClick={() => void handleWebAuthSubmit()}
-            >
-              {settings.language === "ru" ? "Открыть Velox IDE" : "Unlock Velox IDE"}
-            </button>
           </div>
         </div>
       )}
@@ -4172,6 +4304,24 @@ export function App() {
           discordStatus={discordStatus}
           collabActive={collabSnapshot.active}
           collabCount={collabSnapshot.participants.length}
+          webSessionInfo={
+            isWebClient && webPingInfo?.authorized
+              ? {
+                  userLabel:
+                    webPingInfo.user?.login ||
+                    webPingInfo.user?.name ||
+                    "Session",
+                  networkLabel:
+                    webPingInfo.clientNetwork === "tailscale"
+                      ? "Tailscale"
+                      : webPingInfo.clientNetwork === "loopback"
+                      ? "Local"
+                      : "LAN",
+                  method: webPingInfo.user?.method || "Auth",
+                }
+              : null
+          }
+          onLogoutWeb={() => void logoutWebSession()}
           extensionStatusItems={extStatusItems}
           onRunExtensionCommand={(cmdId) =>
             void extensionRuntime.executeCommand(cmdId)
@@ -5520,6 +5670,24 @@ export function App() {
           discordStatus={discordStatus}
           collabActive={collabSnapshot.active}
           collabCount={collabSnapshot.participants.length}
+          webSessionInfo={
+            isWebClient && webPingInfo?.authorized
+              ? {
+                  userLabel:
+                    webPingInfo.user?.login ||
+                    webPingInfo.user?.name ||
+                    "Session",
+                  networkLabel:
+                    webPingInfo.clientNetwork === "tailscale"
+                      ? "Tailscale"
+                      : webPingInfo.clientNetwork === "loopback"
+                      ? "Local"
+                      : "LAN",
+                  method: webPingInfo.user?.method || "Auth",
+                }
+              : null
+          }
+          onLogoutWeb={() => void logoutWebSession()}
           extensionStatusItems={extStatusItems}
           onRunExtensionCommand={(cmdId) =>
             void extensionRuntime.executeCommand(cmdId)

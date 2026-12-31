@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, State};
+use crate::rt::{AppHandle, Emitter, Manager, State};
 
 use crate::fs_ops::FileEntry;
 use crate::proxy::{ProxyScope, ProxyState};
@@ -773,18 +773,18 @@ fn unpack_tar_reader<R: Read>(reader: R, rootfs: &Path) -> Result<usize, String>
     Ok(count)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_is_supported() -> bool {
     cfg!(target_os = "android")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_status(app: AppHandle, state: State<'_, LinuxState>) -> Result<LinuxStatus, String> {
     let cfg = state.get_config_loaded(&app);
     Ok(build_status(&app, cfg))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_install(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -926,7 +926,7 @@ pub async fn linux_install(
         let tmp_tar_path = tmp_dir.join(format!("{clean_distro}-rootfs.tar"));
         let tmp_tar_clone = tmp_tar_path.clone();
 
-        let extracted_files = tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
+        let extracted_files = crate::rt::async_runtime::spawn_blocking(move || -> Result<usize, String> {
             let count = if is_xz {
                 {
                     let in_f = File::open(&archive_clone)
@@ -985,7 +985,7 @@ pub async fn linux_install(
     install_res
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_remove(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1028,7 +1028,7 @@ fn save_config_inner(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_save_config(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1476,7 +1476,7 @@ pub(crate) fn exec_git_in_container_sync(
     )
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_exec(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1604,7 +1604,7 @@ pub async fn linux_exec(
     let ide_proxy = proxy_state.get_config();
     let map_clone = Arc::clone(&state.running_children);
     let tasks_clone = Arc::clone(&state.running_tasks);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::async_runtime::spawn_blocking(move || {
         let snap_proxy = ProxyState::from_config(ide_proxy);
         let temp_state = LinuxState {
             config: Mutex::new(cfg_clone),
@@ -1629,7 +1629,7 @@ pub async fn linux_exec(
     .map_err(|e| format!("Linux exec task error: {e}"))?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_stop_exec(state: State<'_, LinuxState>, run_id: String) -> Result<(), String> {
     let child_opt = {
         let mut map = state.running_children.lock().unwrap_or_else(|e| e.into_inner());
@@ -1650,7 +1650,7 @@ pub fn linux_stop_exec(state: State<'_, LinuxState>, run_id: String) -> Result<(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_list_running(state: State<'_, LinuxState>) -> Result<Vec<LinuxRunningTask>, String> {
     let tasks = state.running_tasks.lock().unwrap_or_else(|e| e.into_inner());
     let mut list: Vec<LinuxRunningTask> = tasks.values().cloned().collect();
@@ -1658,7 +1658,7 @@ pub fn linux_list_running(state: State<'_, LinuxState>) -> Result<Vec<LinuxRunni
     Ok(list)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_diagnostics(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1739,7 +1739,7 @@ fi
     let app_clone = app.clone();
     let cfg_clone = cfg.clone();
     let ide_proxy = proxy_state.get_config();
-    let res = tauri::async_runtime::spawn_blocking(move || {
+    let res = crate::rt::async_runtime::spawn_blocking(move || {
         let snap_proxy = ProxyState::from_config(ide_proxy);
         let temp_state = LinuxState {
             config: Mutex::new(cfg_clone),
@@ -1812,7 +1812,7 @@ fi
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_bootstrap_dev(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1854,7 +1854,7 @@ pub async fn linux_bootstrap_dev(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn linux_apt_clean(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1875,7 +1875,7 @@ pub async fn linux_apt_clean(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_list_fs(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1928,7 +1928,7 @@ pub fn linux_list_fs(
     Ok(dirs)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_create_entry(
     app: AppHandle,
     state: State<'_, LinuxState>,
@@ -1955,7 +1955,7 @@ pub fn linux_create_entry(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn linux_delete_entry(
     app: AppHandle,
     state: State<'_, LinuxState>,

@@ -1,0 +1,17 @@
+[Unit]
+Description=Velox IDE Headless Server (LAN & Tailscale Only)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Environment=VELOX_CONFIG=/etc/velox-ide/server.json
+Environment=VELOX_DATA_DIR=/var/lib/velox-ide
+ExecStart=/usr/local/bin/velox-ide-server --config /etc/velox-ide/server.json --data-dir /var/lib/velox-ide
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

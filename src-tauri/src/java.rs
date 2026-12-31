@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -233,7 +233,7 @@ fn parse_gradle_dependencies(text: &str) -> Vec<MavenDependency> {
     deps
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn java_inspect_project(
     workspace_path: Option<String>,
     java_home_override: Option<String>,
@@ -1483,7 +1483,7 @@ public class {main_class} extends JavaPlugin {{
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn java_create_project(
     parent_dir: String,
     project_name: String,
@@ -1865,7 +1865,7 @@ fn build_java_shell_command(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn java_run_action(
     app: AppHandle,
     state: State<'_, JavaRunState>,
@@ -2016,7 +2016,7 @@ pub fn java_run_action(
     Ok(cmd_line)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn java_stop_run(state: State<'_, JavaRunState>, run_id: String) -> Result<(), String> {
     if let Ok(mut map) = state.processes.lock() {
         if let Some(child_arc) = map.remove(&run_id) {
@@ -2049,13 +2049,13 @@ struct JarDecompileProgressEvent {
     message: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn java_decompile_supported() -> bool {
     !cfg!(target_os = "android")
 }
 
 #[cfg(target_os = "android")]
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn java_decompile_jar(
     _app: AppHandle,
     _proxy: State<'_, crate::proxy::ProxyState>,
@@ -2245,7 +2245,7 @@ async fn ensure_decompiler_jar(
 }
 
 #[cfg(not(target_os = "android"))]
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn java_decompile_jar(
     app: AppHandle,
     proxy: State<'_, crate::proxy::ProxyState>,

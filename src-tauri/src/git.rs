@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
-use tauri::{AppHandle, State};
+use crate::rt::{AppHandle, State};
 
 use crate::github::{git_auth_args, GithubState};
 
@@ -119,7 +119,7 @@ fn current_branch_name(app: Option<&AppHandle>, repo_root: &str) -> String {
     "main".to_string()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_status(app: AppHandle, root_path: String) -> Result<GitStatusSummary, String> {
     if !Path::new(&root_path).exists() {
         return Ok(GitStatusSummary {
@@ -196,7 +196,7 @@ pub fn git_status(app: AppHandle, root_path: String) -> Result<GitStatusSummary,
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_diff(
     app: AppHandle,
     root_path: String,
@@ -240,7 +240,7 @@ pub fn git_diff(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_stage(app: AppHandle, root_path: String, file_path: String) -> Result<(), String> {
     let repo_root = resolve_repo_root(Some(&app), &root_path);
     let out = run_git_with_app(Some(&app), &repo_root, &["add", "--", &file_path])?;
@@ -250,7 +250,7 @@ pub fn git_stage(app: AppHandle, root_path: String, file_path: String) -> Result
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_unstage(app: AppHandle, root_path: String, file_path: String) -> Result<(), String> {
     let repo_root = resolve_repo_root(Some(&app), &root_path);
     let out = run_git_with_app(Some(&app), &repo_root, &["restore", "--staged", "--", &file_path])?;
@@ -263,7 +263,7 @@ pub fn git_unstage(app: AppHandle, root_path: String, file_path: String) -> Resu
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_stage_all(app: AppHandle, root_path: String) -> Result<(), String> {
     let repo_root = resolve_repo_root(Some(&app), &root_path);
     let out = run_git_with_app(Some(&app), &repo_root, &["add", "-A"])?;
@@ -275,7 +275,7 @@ pub fn git_stage_all(app: AppHandle, root_path: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_discard(
     app: AppHandle,
     root_path: String,
@@ -297,7 +297,7 @@ pub fn git_discard(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_commit(
     app: AppHandle,
     github_state: State<'_, GithubState>,
@@ -388,7 +388,7 @@ pub fn git_commit(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_init(app: AppHandle, root_path: String) -> Result<String, String> {
     let out = run_git_with_app(Some(&app), &root_path, &["init", "-b", "main"])
         .or_else(|_| run_git_with_app(Some(&app), &root_path, &["init"]))?;
@@ -404,7 +404,7 @@ pub fn git_init(app: AppHandle, root_path: String) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_pull(
     app: AppHandle,
     github_state: State<'_, GithubState>,
@@ -425,7 +425,7 @@ pub fn git_pull(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn git_push(
     app: AppHandle,
     github_state: State<'_, GithubState>,

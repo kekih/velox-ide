@@ -5,10 +5,12 @@ on:
     branches:
       - desktop
       - mobile
+      - server
     tags:
       - "v*"
       - "desktop-v*"
       - "mobile-v*"
+      - "server-v*"
   workflow_dispatch:
 
 jobs:
@@ -635,15 +637,85 @@ jobs:
           files: dist-android/*.apk
           generate_release_notes: true
 
+  server:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/server' || startsWith(github.ref, 'refs/tags/server-v') || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read app version
+        id: ver
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck & build frontend (embedded SPA)
+        run: npm run build
+
+      - name: Run server security & network policy unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features server --lib server_security
+
+      - name: Build headless VPS binary (velox-ide-server)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --no-default-features --features server --bin velox-ide-server
+
+      - name: Package VPS/VDS server release bundle
+        run: |
+          mkdir -p dist-server/stage/deploy
+          cp src-tauri/target/release/velox-ide-server dist-server/stage/velox-ide-server
+          chmod 755 dist-server/stage/velox-ide-server
+          cp -r deploy/server/. dist-server/stage/deploy/
+          cp README.md dist-server/stage/ 2>/dev/null || true
+          tar -C dist-server/stage -czf "dist-server/velox-ide-server-v${{ steps.ver.outputs.version }}-linux-x86_64.tar.gz" .
+          cp dist-server/stage/velox-ide-server "dist-server/velox-ide-server-v${{ steps.ver.outputs.version }}-linux-x86_64"
+          rm -rf dist-server/stage
+          ls -lh dist-server
+
+      - name: Upload VPS server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velox-ide-server-linux-x86_64
+          path: dist-server/*
+
+      - name: Publish VPS server bundle to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/server-v')
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: dist-server/*
+          generate_release_notes: true
+
   notify_telegram:
-    needs: [build, android]
+    needs: [build, android, server]
     if: >-
       ${{
         !cancelled() &&
         (startsWith(github.ref, 'refs/tags/v') ||
          startsWith(github.ref, 'refs/tags/desktop-v') ||
-         startsWith(github.ref, 'refs/tags/mobile-v')) &&
-        (needs.build.result == 'success' || needs.android.result == 'success')
+         startsWith(github.ref, 'refs/tags/mobile-v') ||
+         startsWith(github.ref, 'refs/tags/server-v')) &&
+        (needs.build.result == 'success' || needs.android.result == 'success' || needs.server.result == 'success')
       }}
     runs-on: ubuntu-latest
     steps:
@@ -658,6 +730,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           DESKTOP_RESULT: ${{ needs.build.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
+          SERVER_RESULT: ${{ needs.server.result }}
         run: |
           python3 - <<'PY'
           import html
@@ -678,11 +751,12 @@ jobs:
           repo = os.environ.get("GITHUB_REPOSITORY", "kekih/velox-ide").strip()
           desktop_res = os.environ.get("DESKTOP_RESULT", "")
           android_res = os.environ.get("ANDROID_RESULT", "")
+          server_res = os.environ.get("SERVER_RESULT", "")
 
           with open("package.json", "r", encoding="utf-8") as f:
               pkg_version = str(json.load(f).get("version", "")).strip()
 
-          tag_version = re.sub(r"^(?:desktop-|mobile-|android-)?v?", "", ref_name)
+          tag_version = re.sub(r"^(?:desktop-|mobile-|android-|server-)?v?", "", ref_name)
           target_version = tag_version or pkg_version
 
           with open("CHANGELOG.md", "r", encoding="utf-8") as f:
@@ -743,6 +817,8 @@ jobs:
               platforms.append("🖥 PC (Windows &amp; Linux)")
           if android_res == "success":
               platforms.append("📱 Android 15+ (arm64)")
+          if server_res == "success":
+              platforms.append("🌐 VPS / VDS Server (Linux x86_64 · LAN &amp; Tailscale · SSO)")
           platform_line = " | ".join(platforms) if platforms else html.escape(ref_name)
 
           release_url = f"https://github.com/{repo}/releases/tag/{ref_name}"

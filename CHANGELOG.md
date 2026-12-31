@@ -4,6 +4,27 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] - 2026-12-31
+
+### 🇷🇺 Русский (VPS / VDS / Self-Hosted Server Build для браузера)
+- **Автономная серверная сборка `velox-ide-server` без X11/GTK/WebKit ([velox_server.rs](src-tauri/src/bin/velox_server.rs), [rt.rs](src-tauri/src/rt.rs), [build.rs](src-tauri/build.rs)):**
+  - Единый исполняемый файл Linux (`x86_64`) со встроенным React/Vite фронтендом (`embedded_dist.rs`) и полным доступом из браузера к редактору кода, терминалу PTY, LSP, Git/GitHub, ИИ-агенту, MCP и сборкам Java/Python/Android.
+  - В архив релиза и репозиторий включены [install.sh](deploy/server/install.sh), systemd-юнит [velox-ide.service](deploy/server/velox-ide.service), [Dockerfile](deploy/server/Dockerfile), [docker-compose.yml](deploy/server/docker-compose.yml) и инструкция [README.md](deploy/server/README.md).
+- **Доступ строго только в локальной сети (LAN / Loopback) и Tailscale ([server_security.rs](src-tauri/src/server_security.rs)):**
+  - В режиме `--bind auto` сервер привязывает сокеты **только** на `127.0.0.1`, локальные интерфейсы (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) и адреса Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), не открывая публичный WAN IP сервера.
+  - Каждый HTTP и WebSocket запрос дополнительно проверяется сетевым фильтром (`check_peer_network_access`, включая `X-Forwarded-For` на loopback), отклоняя любые внешние интернет-адреса ответом `403 Forbidden`.
+- **Обязательная авторизация и SSO ([bridge.ts](src/api/bridge.ts), [App.tsx](src/App.tsx), [StatusBar.tsx](src/components/StatusBar.tsx)):**
+  - Поддержка **Tailscale SSO** (`tailscale whois --json` по сокету и заголовков `tailscale serve` с проверкой `allowedLogins`), **OIDC / OAuth2 SSO** с PKCE `S256` (Authentik, Keycloak, Authelia, Pocket ID, GitHub/Google), **Trusted Proxy SSO** (`Remote-User`) и пароля сервера с солёным SHA-256 и подписанными `HttpOnly` cookie-сессиями (`HMAC-SHA256`).
+
+### 🇺🇸 English (VPS / VDS / Self-Hosted Browser Server Build)
+- **Standalone Headless `velox-ide-server` Binary ([velox_server.rs](src-tauri/src/bin/velox_server.rs), [rt.rs](src-tauri/src/rt.rs), [build.rs](src-tauri/build.rs)):**
+  - Zero-GUI Linux `x86_64` executable embedding the compiled frontend bundle (`embedded_dist.rs`), exposing editor, PTY terminal, LSP, Git/GitHub, AI Agent, MCP, and build tools over browser RPC & WebSocket.
+  - Added VPS deployment kit under `deploy/server/` (`install.sh`, `velox-ide.service`, `Dockerfile`, `docker-compose.yml`, `README.md`) and GitHub Actions `server` release pipeline (`server-v*`).
+- **Strict Local Network & Tailscale Firewall ([server_security.rs](src-tauri/src/server_security.rs)):**
+  - `--bind auto` binds only `127.0.0.1`, private RFC1918/ULA LAN IPs, and Tailscale CGNAT/IPv6 IPs (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), never exposing public VPS WAN IPs, backed by per-connection peer IP allowlisting (`403 Forbidden` for public IPs).
+- **Mandatory Authentication & SSO ([bridge.ts](src/api/bridge.ts), [App.tsx](src/App.tsx), [StatusBar.tsx](src/components/StatusBar.tsx)):**
+  - Added **Tailscale SSO** (`tailscale whois` + `tailscale serve`), **OIDC / OAuth2 SSO** with PKCE `S256` (Authentik, Keycloak, Authelia, Pocket ID, GitHub/Google), **Trusted Proxy Forward-Auth SSO**, and salted SHA-256 password login with `HMAC-SHA256` signed `HttpOnly` cookies.
+
 ## [0.8.4] - 2026-12-31
 
 ### 🇷🇺 Русский (Только Android / Телефоны и Планшеты — ПК не затронут)

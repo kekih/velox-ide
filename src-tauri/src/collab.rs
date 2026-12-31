@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio_tungstenite::{
@@ -533,7 +533,7 @@ async fn stop_current_session(state: &Arc<Mutex<CollabRuntime>>, app: &AppHandle
     let _ = app.emit("collab-state", CollabSnapshot::default());
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_status(state: State<'_, CollabState>) -> Result<CollabSnapshot, String> {
     let guard = state.runtime.lock().await;
     match &*guard {
@@ -545,7 +545,7 @@ pub async fn collab_status(state: State<'_, CollabState>) -> Result<CollabSnapsh
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_stop(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -554,7 +554,7 @@ pub async fn collab_stop(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_host_start(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -639,7 +639,7 @@ pub async fn collab_host_start(
     let join_url_srv = join_url.clone();
     let host_name_srv = clean_name.clone();
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::async_runtime::spawn(async move {
         let mut next_seq: usize = 1;
         loop {
             tokio::select! {
@@ -658,7 +658,7 @@ pub async fn collab_host_start(
                     let jurl = join_url_srv.clone();
                     let hname = host_name_srv.clone();
 
-                    tauri::async_runtime::spawn(async move {
+                    crate::rt::async_runtime::spawn(async move {
                         let Ok(ws_stream) = accept_async_with_config(stream, Some(ws_config())).await else {
                             return;
                         };
@@ -666,7 +666,7 @@ pub async fn collab_host_start(
                         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
 
                         let write_tx = out_tx.clone();
-                        let write_task = tauri::async_runtime::spawn(async move {
+                        let write_task = crate::rt::async_runtime::spawn(async move {
                             while let Some(msg) = out_rx.recv().await {
                                 if ws_write.send(msg).await.is_err() {
                                     break;
@@ -674,7 +674,7 @@ pub async fn collab_host_start(
                             }
                         });
 
-                        let ping_task = tauri::async_runtime::spawn(async move {
+                        let ping_task = crate::rt::async_runtime::spawn(async move {
                             let mut interval = tokio::time::interval(Duration::from_secs(10));
                             loop {
                                 interval.tick().await;
@@ -973,7 +973,7 @@ pub async fn collab_host_start(
     Ok(snap)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_host_update_acl(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1039,7 +1039,7 @@ async fn connect_ws_nodelay(
     Ok(ws)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_join(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1099,7 +1099,7 @@ pub async fn collab_join(
     let runtime_arc = Arc::clone(&state.runtime);
     let tok_owned = token.trim().to_string();
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::async_runtime::spawn(async move {
         let mut next_ws = Some(first_ws);
         let mut attempts = 0usize;
 
@@ -1131,7 +1131,7 @@ pub async fn collab_join(
             let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
             *out_tx_holder.write().await = Some(out_tx.clone());
 
-            let writer = tauri::async_runtime::spawn(async move {
+            let writer = crate::rt::async_runtime::spawn(async move {
                 while let Some(msg) = out_rx.recv().await {
                     if ws_write.send(msg).await.is_err() {
                         break;
@@ -1140,7 +1140,7 @@ pub async fn collab_join(
             });
 
             let ping_tx = out_tx.clone();
-            let pinger = tauri::async_runtime::spawn(async move {
+            let pinger = crate::rt::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(10));
                 loop {
                     interval.tick().await;
@@ -1268,7 +1268,7 @@ pub async fn collab_join(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_request_file(
     state: State<'_, CollabState>,
     rel_path: String,
@@ -1289,7 +1289,7 @@ pub async fn collab_request_file(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_send_doc_update(
     state: State<'_, CollabState>,
     rel_path: String,
@@ -1341,7 +1341,7 @@ pub async fn collab_send_doc_update(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_send_presence(
     state: State<'_, CollabState>,
     payload: CollabPresencePayload,
@@ -1396,7 +1396,7 @@ pub async fn collab_send_presence(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_send_chat(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1504,7 +1504,7 @@ async fn dispatch_local_or_remote_fs(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_create_file(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1522,7 +1522,7 @@ pub async fn collab_create_file(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_create_dir(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1540,7 +1540,7 @@ pub async fn collab_create_dir(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_rename_entry(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1559,7 +1559,7 @@ pub async fn collab_rename_entry(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_move_entry(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1578,7 +1578,7 @@ pub async fn collab_move_entry(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_delete_entry(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1596,7 +1596,7 @@ pub async fn collab_delete_entry(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn collab_refresh_workspace(
     app: AppHandle,
     state: State<'_, CollabState>,
@@ -1624,7 +1624,7 @@ pub struct BrowserFetchResult {
     pub html: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn browser_fetch_preview(
     proxy_state: State<'_, ProxyState>,
     url: String,

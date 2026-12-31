@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -335,7 +335,7 @@ fn parse_pyproject_dependencies(ws: &Path) -> (bool, Option<String>, Vec<PythonP
     (true, proj_name, deps)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn python_inspect_project(
     workspace_path: Option<String>,
     python_path_override: Option<String>,
@@ -562,7 +562,7 @@ pub fn python_inspect_project(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn python_create_project(
     parent_dir: String,
     project_name: String,
@@ -689,7 +689,7 @@ pub fn python_create_project(
     Ok(normalize_path(&root))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn python_run_action(
     app: AppHandle,
     state: State<'_, PythonRunState>,
@@ -961,7 +961,7 @@ pub fn python_run_action(
     Ok(cmd_preview)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn python_stop_run(state: State<'_, PythonRunState>, run_id: String) -> Result<(), String> {
     if let Ok(mut map) = state.processes.lock() {
         if let Some(child_arc) = map.remove(&run_id) {

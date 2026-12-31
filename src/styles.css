@@ -6494,7 +6494,7 @@ button,
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: radial-gradient(circle at top, rgba(59, 130, 246, 0.14), #0c0f17 65%);
+  background: #080b12;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6503,26 +6503,101 @@ button,
 
 .velox-web-login-card {
   width: 100%;
-  max-width: 400px;
-  background: var(--bg-elevated, #151a24);
-  border: 1px solid var(--border-strong, #2a3142);
-  border-radius: 14px;
-  padding: 22px;
+  max-width: 420px;
+  background: #101520;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  gap: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.velox-web-login-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .velox-web-login-badge {
   align-self: flex-start;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(59, 130, 246, 0.16);
-  color: var(--accent, #3b82f6);
-  font-size: 11px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.05em;
+}
+
+.velox-web-net-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  color: #86efac;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.velox-web-sso-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.velox-sso-btn {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #171e2e;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.velox-sso-btn:hover:not(:disabled) {
+  background: #1e273c;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.velox-sso-btn.tailscale {
+  background: rgba(34, 197, 94, 0.13);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #86efac;
+}
+
+.velox-sso-btn.oidc {
+  background: rgba(59, 130, 246, 0.15);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #bfdbfe;
+}
+
+.velox-login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.velox-login-divider::before,
+.velox-login-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.09);
 }
 
 /* ===== Inline FileTree Input & Shared Collab Workspace Banner (v0.6.4) ===== */

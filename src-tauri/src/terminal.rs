@@ -90,7 +90,7 @@ mod desktop_pty {
         }
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_spawn(
         app: AppHandle,
         state: State<'_, PtyState>,
@@ -197,7 +197,7 @@ mod desktop_pty {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_write(state: State<'_, PtyState>, id: String, data: String) -> Result<(), String> {
         let mut sessions = state
             .sessions
@@ -217,7 +217,7 @@ mod desktop_pty {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_resize(
         state: State<'_, PtyState>,
         id: String,
@@ -242,7 +242,7 @@ mod desktop_pty {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_kill(state: State<'_, PtyState>, id: String) -> Result<(), String> {
         let mut sessions = state
             .sessions
@@ -747,7 +747,7 @@ mod android_shell {
         }
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_spawn(
         app: AppHandle,
         state: State<'_, PtyState>,
@@ -831,7 +831,7 @@ mod android_shell {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_write(state: State<'_, PtyState>, id: String, data: String) -> Result<(), String> {
         let mut sessions = state
             .sessions
@@ -881,7 +881,7 @@ mod android_shell {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_resize(
         state: State<'_, PtyState>,
         id: String,
@@ -906,7 +906,7 @@ mod android_shell {
         Ok(())
     }
 
-    #[tauri::command]
+    #[cfg_attr(feature = "desktop", tauri::command)]
     pub fn pty_kill(state: State<'_, PtyState>, id: String) -> Result<(), String> {
         let mut sessions = state
             .sessions

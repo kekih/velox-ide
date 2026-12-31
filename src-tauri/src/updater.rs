@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::Write;
 #[cfg(not(target_os = "android"))]
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Manager, State};
+use crate::rt::{AppHandle, Emitter, Manager, State};
 
 use crate::proxy::{ProxyScope, ProxyState};
 
@@ -169,12 +169,12 @@ fn pick_best_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn updater_current_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn updater_check_github(
     proxy_state: State<'_, ProxyState>,
 ) -> Result<UpdateCheckResult, String> {
@@ -242,7 +242,7 @@ pub async fn updater_check_github(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn updater_download_and_install(
     app: AppHandle,
     proxy_state: State<'_, ProxyState>,

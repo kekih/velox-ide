@@ -2,7 +2,7 @@ use reqwest::{Client, NoProxy, Proxy};
 use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
-use tauri::State;
+use crate::rt::State;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,7 +180,7 @@ pub struct ProxyTestResult {
     pub message: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn proxy_apply_config(state: State<'_, ProxyState>, config: ProxyConfig) -> Result<(), String> {
     if config.enabled && !config.host.trim().is_empty() && config.port > 0 {
         let _ = normalize_proxy_url(&config)?;
@@ -189,7 +189,7 @@ pub fn proxy_apply_config(state: State<'_, ProxyState>, config: ProxyConfig) -> 
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn proxy_test_connection(
     config: ProxyConfig,
     test_url: Option<String>,

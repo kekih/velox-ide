@@ -44,27 +44,54 @@ export function clearWebToken(): void {
   localStorage.removeItem(WEB_TOKEN_STORAGE_KEY);
 }
 
-export async function checkWebPing(): Promise<{
+export interface WebPingSsoInfo {
+  passwordEnabled?: boolean;
+  oidcEnabled?: boolean;
+  oidcProviderName?: string;
+  tailscaleSsoEnabled?: boolean;
+  tailscaleEligible?: boolean;
+  proxySsoEnabled?: boolean;
+}
+
+export interface WebPingUserInfo {
+  login: string;
+  name: string;
+  email?: string;
+  method: string;
+}
+
+export interface WebPingResult {
   ok: boolean;
+  mode?: "velox-web" | "velox-server";
   authorized: boolean;
   version: string;
-}> {
+  user?: WebPingUserInfo | null;
+  networkPolicy?: string;
+  clientIp?: string;
+  clientNetwork?: "loopback" | "lan" | "tailscale";
+  sso?: WebPingSsoInfo;
+}
+
+export async function checkWebPing(): Promise<WebPingResult> {
   const token = getWebToken();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
-  const resp = await fetch("/api/velox/ping", { headers });
+  const resp = await fetch("/api/velox/ping", {
+    headers,
+    credentials: "same-origin",
+  });
+  if (resp.status === 403) {
+    throw new Error("Доступ запрещён: разрешена только локальная сеть (LAN) и Tailscale.");
+  }
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return (await resp.json()) as {
-    ok: boolean;
-    authorized: boolean;
-    version: string;
-  };
+  return (await resp.json()) as WebPingResult;
 }
 
 export async function loginWebPassword(password: string): Promise<boolean> {
   const resp = await fetch("/api/velox/auth", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
     body: JSON.stringify({ password }),
   });
   if (!resp.ok) return false;
@@ -75,6 +102,59 @@ export async function loginWebPassword(password: string): Promise<boolean> {
     return true;
   }
   return false;
+}
+
+export async function loginTailscaleSso(): Promise<{ ok: boolean; error?: string }> {
+  const resp = await fetch("/api/velox/sso/tailscale", {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  const data = (await resp.json().catch(() => ({ ok: false }))) as {
+    ok: boolean;
+    token?: string;
+    error?: string;
+  };
+  if (resp.ok && data.ok && data.token) {
+    setWebToken(data.token);
+    reconnectWebEventSocket();
+    return { ok: true };
+  }
+  return { ok: false, error: data.error || `HTTP ${resp.status}` };
+}
+
+export async function loginProxySso(): Promise<{ ok: boolean; error?: string }> {
+  const resp = await fetch("/api/velox/sso/proxy", {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  const data = (await resp.json().catch(() => ({ ok: false }))) as {
+    ok: boolean;
+    token?: string;
+    error?: string;
+  };
+  if (resp.ok && data.ok && data.token) {
+    setWebToken(data.token);
+    reconnectWebEventSocket();
+    return { ok: true };
+  }
+  return { ok: false, error: data.error || `HTTP ${resp.status}` };
+}
+
+export async function logoutWebSession(): Promise<void> {
+  await fetch("/api/velox/logout", {
+    method: "POST",
+    credentials: "same-origin",
+  }).catch(() => {});
+  clearWebToken();
+  if (wsConn) {
+    try {
+      wsConn.close();
+    } catch {
+      // Ignore
+    }
+    wsConn = null;
+  }
+  window.dispatchEvent(new CustomEvent("velox-web-auth-required"));
 }
 
 export async function invokeCmd<T>(
@@ -93,11 +173,16 @@ export async function invokeCmd<T>(
   const resp = await fetch("/api/velox/rpc", {
     method: "POST",
     headers,
+    credentials: "same-origin",
     body: JSON.stringify({ cmd, args: args ?? {} }),
   });
-  if (resp.status === 401) {
+  if (resp.status === 401 || resp.status === 403) {
     window.dispatchEvent(new CustomEvent("velox-web-auth-required"));
-    throw new Error("Velox Web authentication required");
+    throw new Error(
+      resp.status === 403
+        ? "Access denied: Local Network & Tailscale only"
+        : "Velox authentication required"
+    );
   }
   const parsed = (await resp.json()) as {
     ok: boolean;

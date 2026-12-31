@@ -7,7 +7,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -170,7 +170,7 @@ fn read_lsp_frame<R: BufRead + Read>(reader: &mut R) -> Option<Value> {
     serde_json::from_slice(&body).ok()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn lsp_start(
     app: AppHandle,
     state: State<'_, LspState>,
@@ -347,7 +347,7 @@ pub fn lsp_start(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn lsp_stop(state: State<'_, LspState>, server_key: String) -> Result<(), String> {
     let client = {
         let mut clients = state
@@ -365,7 +365,7 @@ pub fn lsp_stop(state: State<'_, LspState>, server_key: String) -> Result<(), St
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn lsp_status(state: State<'_, LspState>) -> Result<Vec<LspServerInfo>, String> {
     let clients = state
         .clients
@@ -380,7 +380,7 @@ pub fn lsp_status(state: State<'_, LspState>) -> Result<Vec<LspServerInfo>, Stri
         .collect())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn lsp_notify(
     state: State<'_, LspState>,
     server_key: String,
@@ -398,7 +398,7 @@ pub fn lsp_notify(
     client.send_notification(&method, params)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn lsp_request(
     state: State<'_, LspState>,
     server_key: String,
@@ -415,7 +415,7 @@ pub async fn lsp_request(
     };
     let client = client.ok_or_else(|| format!("LSP server not running: {server_key}"))?;
     let timeout = timeout_ms.unwrap_or(5000);
-    tauri::async_runtime::spawn_blocking(move || client.send_request(&method, params, timeout))
+    crate::rt::async_runtime::spawn_blocking(move || client.send_request(&method, params, timeout))
         .await
         .map_err(|e| format!("LSP task failed: {e}"))?
 }

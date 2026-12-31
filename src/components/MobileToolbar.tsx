@@ -1564,6 +1564,12 @@ export function MobileProjectsModal({
             )}
             <button
               className="secondary-btn mini"
+              onClick={() => void loadDir("/")}
+            >
+              /
+            </button>
+            <button
+              className="secondary-btn mini"
               onClick={() => void loadDir("/sdcard")}
             >
               /sdcard

@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -439,7 +439,7 @@ fn parse_manifest(manifest_text: &str) -> (Option<String>, Vec<AndroidManifestCo
     (pkg, components, main_activity)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn android_inspect_project(
     workspace_path: Option<String>,
     android_sdk_override: Option<String>,
@@ -634,7 +634,7 @@ pub async fn android_inspect_project(
     .map_err(|e| format!("Failed inspecting Android project: {e}"))?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn android_create_project(
     parent_dir: String,
     project_name: String,
@@ -923,7 +923,7 @@ fn spawn_streamed_child(
     Ok(run_id)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn android_run_action(
     app: AppHandle,
     state: State<'_, AndroidRunState>,
@@ -1148,7 +1148,7 @@ pub async fn android_run_action(
     spawn_streamed_child(app, processes, run_id, cmd, false, followup)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn android_stop_run(
     state: State<'_, AndroidRunState>,
     run_id: String,

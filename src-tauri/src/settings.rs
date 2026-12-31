@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use crate::rt::{AppHandle, Manager};
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(target_os = "android")]
@@ -14,6 +14,12 @@ fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
 
     #[cfg(not(target_os = "android"))]
     {
+        #[cfg(not(feature = "desktop"))]
+        {
+            if let Ok(dir) = app.path().app_data_dir() {
+                return Ok(dir.join("settings.json"));
+            }
+        }
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             return Ok(PathBuf::from(home).join(".velox-ide").join("settings.json"));
         }
@@ -25,13 +31,13 @@ fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn get_settings_path(app: AppHandle) -> Result<String, String> {
     let path = settings_file_path(&app)?;
     Ok(path.to_string_lossy().replace('\\', "/"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn load_settings_json(app: AppHandle) -> Result<Option<String>, String> {
     let path = settings_file_path(&app)?;
     if !path.exists() {
@@ -42,7 +48,7 @@ pub fn load_settings_json(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(content))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn save_settings_json(app: AppHandle, json: String) -> Result<(), String> {
     let path = settings_file_path(&app)?;
     if let Some(parent) = path.parent() {

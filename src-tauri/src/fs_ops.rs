@@ -2,7 +2,7 @@ use ignore::WalkBuilder;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use crate::rt::{AppHandle, Manager};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +34,7 @@ fn normalize_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn list_directory(dir_path: String) -> Result<Vec<FileEntry>, String> {
     let target = Path::new(&dir_path);
     if !target.exists() {
@@ -73,7 +73,7 @@ pub fn list_directory(dir_path: String) -> Result<Vec<FileEntry>, String> {
     Ok(items)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn read_file_content(file_path: String) -> Result<String, String> {
     let path = Path::new(&file_path);
     let metadata = fs::metadata(path).map_err(|e| format!("Cannot access file: {e}"))?;
@@ -93,7 +93,7 @@ pub fn read_file_content(file_path: String) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn write_file_content(file_path: String, content: String) -> Result<(), String> {
     let path = Path::new(&file_path);
     if let Some(parent) = path.parent() {
@@ -105,7 +105,7 @@ pub fn write_file_content(file_path: String, content: String) -> Result<(), Stri
     fs::write(path, content.as_bytes()).map_err(|e| format!("Failed to save file: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn create_file(file_path: String) -> Result<(), String> {
     let path = Path::new(&file_path);
     if path.exists() {
@@ -121,7 +121,7 @@ pub fn create_file(file_path: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn create_directory(dir_path: String) -> Result<(), String> {
     let path = Path::new(&dir_path);
     if path.exists() {
@@ -130,7 +130,7 @@ pub fn create_directory(dir_path: String) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("Failed to create directory: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn rename_entry(old_path: String, new_path: String) -> Result<(), String> {
     let from = Path::new(&old_path);
     let to = Path::new(&new_path);
@@ -143,7 +143,7 @@ pub fn rename_entry(old_path: String, new_path: String) -> Result<(), String> {
     fs::rename(from, to).map_err(|e| format!("Failed to rename: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn delete_entry(target_path: String) -> Result<(), String> {
     let path = Path::new(&target_path);
     if !path.exists() {
@@ -156,7 +156,7 @@ pub fn delete_entry(target_path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn list_workspace_files(
     root_path: String,
     limit: Option<usize>,
@@ -202,7 +202,7 @@ pub fn list_workspace_files(
     Ok(results)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn search_in_workspace(
     root_path: String,
     query: String,
@@ -320,7 +320,7 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn read_image_data_url(file_path: String) -> Result<String, String> {
     let path = Path::new(&file_path);
     let meta = fs::metadata(path).map_err(|e| format!("Cannot read image: {e}"))?;
@@ -358,13 +358,17 @@ fn mobile_projects_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn is_mobile_platform() -> bool {
     cfg!(target_os = "android")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn get_mobile_projects_root(app: AppHandle) -> Result<String, String> {
+    #[cfg(not(feature = "desktop"))]
+    if let Some(ws) = app.default_workspace() {
+        return Ok(normalize_path(ws));
+    }
     let root = mobile_projects_dir(&app)?;
     let has_any = fs::read_dir(&root)
         .map(|mut it| it.next().is_some())
@@ -403,14 +407,14 @@ public class Main {
     Ok(normalize_path(&root))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn list_mobile_projects(app: AppHandle) -> Result<Vec<FileEntry>, String> {
     let root = mobile_projects_dir(&app)?;
     let _ = get_mobile_projects_root(app)?;
     list_directory(normalize_path(&root))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn create_mobile_project(app: AppHandle, name: String) -> Result<String, String> {
     let clean = name
         .trim()
@@ -439,7 +443,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn move_entry(source_path: String, target_dir: String) -> Result<String, String> {
     let from = Path::new(&source_path);
     if !from.exists() {
@@ -490,7 +494,7 @@ pub fn move_entry(source_path: String, target_dir: String) -> Result<String, Str
     Ok(normalize_path(&dest))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn list_workspace_dirs(
     root_path: String,
     limit: Option<usize>,
@@ -534,7 +538,7 @@ pub fn list_workspace_dirs(
     Ok(results)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn validate_directory_path(
     dir_path: String,
     create_if_missing: Option<bool>,

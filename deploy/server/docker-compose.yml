@@ -1,0 +1,20 @@
+services:
+  velox-ide-server:
+    build: .
+    container_name: velox-ide-server
+    restart: unless-stopped
+    # Host networking lets the server see Tailscale (tailscale0) + LAN interfaces directly
+    # and lets built-in peer IP firewall inspect real client IPs.
+    network_mode: host
+    environment:
+      - VELOX_PORT=8484
+      - VELOX_BIND=auto
+      - VELOX_CONFIG=/data/server.json
+      - VELOX_DATA_DIR=/data
+      - VELOX_WORKSPACE=/workspace
+      # Optional: set password or configure OIDC / Tailscale SSO in /data/server.json
+      # - VELOX_PASSWORD=your-strong-password
+    volumes:
+      - ./data:/data
+      - ./workspace:/workspace
+      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock:ro

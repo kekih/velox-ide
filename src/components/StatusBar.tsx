@@ -13,7 +13,9 @@ import {
   GitBranch,
   Globe,
   Layers,
+  LogOut,
   Settings,
+  ShieldCheck,
   Smartphone,
   Terminal,
   Users,
@@ -41,6 +43,12 @@ interface StatusBarProps {
   discordStatus?: DiscordRpcStatus | null;
   collabActive?: boolean;
   collabCount?: number;
+  webSessionInfo?: {
+    userLabel: string;
+    networkLabel: string;
+    method: string;
+  } | null;
+  onLogoutWeb?: () => void;
   extensionStatusItems?: ExtensionStatusItem[];
   onRunExtensionCommand?: (cmdId: string) => void;
   onSelectMode: (mode: IdeMode) => void;
@@ -76,6 +84,8 @@ export function StatusBar({
   discordStatus,
   collabActive,
   collabCount,
+  webSessionInfo,
+  onLogoutWeb,
   extensionStatusItems = [],
   onRunExtensionCommand,
   onSelectMode,
@@ -286,6 +296,24 @@ export function StatusBar({
           >
             <Globe size={11} />
             <span>Proxy</span>
+          </button>
+        )}
+        {webSessionInfo && (
+          <button
+            className="status-item clickable"
+            onClick={onLogoutWeb}
+            title={
+              language === "ru"
+                ? `Сессия: ${webSessionInfo.userLabel} (${webSessionInfo.method}) · Сеть: ${webSessionInfo.networkLabel}. Нажмите для выхода.`
+                : `Signed in as ${webSessionInfo.userLabel} (${webSessionInfo.method}) over ${webSessionInfo.networkLabel}. Click to sign out.`
+            }
+            style={{ color: "#4ade80" }}
+          >
+            <ShieldCheck size={12} />
+            <span>
+              {webSessionInfo.userLabel} · {webSessionInfo.networkLabel}
+            </span>
+            <LogOut size={11} />
           </button>
         )}
         {discordStatus?.supported && onOpenDiscordSettings && (discordStatus.connected || discordStatus.needsClientId) && (

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::RwLock;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use crate::rt::{AppHandle, Manager, State};
 
 use crate::proxy::{ProxyScope, ProxyState};
 
@@ -367,7 +367,7 @@ async fn fetch_user_profile(
     Ok((login, name, avatar_url, html_url))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn github_auth_status(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -399,7 +399,7 @@ pub fn github_auth_status(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_login_pat(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -432,7 +432,7 @@ pub async fn github_login_pat(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_import_gh_cli(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -476,7 +476,7 @@ pub async fn github_import_gh_cli(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn github_logout(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -484,7 +484,7 @@ pub fn github_logout(
     state.set_and_persist(&app, None)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_auto_connect(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -528,7 +528,7 @@ pub async fn github_auto_connect(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_device_start(
     proxy_state: State<'_, ProxyState>,
     client_id: String,
@@ -580,7 +580,7 @@ pub async fn github_device_start(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_device_poll(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -657,7 +657,7 @@ pub async fn github_device_poll(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_list_repos(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -761,7 +761,7 @@ pub async fn github_list_repos(
     Ok(list)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_create_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -823,7 +823,7 @@ pub async fn github_create_repo(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_delete_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -995,7 +995,7 @@ async fn download_repo_via_api(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_clone_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1055,7 +1055,7 @@ pub async fn github_clone_repo(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_pull_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1090,7 +1090,7 @@ pub async fn github_pull_repo(
     Ok(format!("Pulled latest files from {}", meta.full_name))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_push_repo(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1246,7 +1246,7 @@ pub async fn github_push_repo(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_publish_workspace(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1398,7 +1398,7 @@ pub async fn github_publish_workspace(
     Ok(created)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_create_issue(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1449,7 +1449,7 @@ pub async fn github_create_issue(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_create_pull_request(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1504,7 +1504,7 @@ pub async fn github_create_pull_request(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_read_remote_file(
     app: AppHandle,
     state: State<'_, GithubState>,
@@ -1545,7 +1545,7 @@ pub async fn github_read_remote_file(
         .map_err(|e| format!("Failed decoding remote file body: {e}"))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_write_remote_file(
     app: AppHandle,
     state: State<'_, GithubState>,

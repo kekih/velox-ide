@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use crate::rt::{AppHandle, Emitter, State};
 
 use crate::proxy::{ProxyScope, ProxyState};
 
@@ -98,7 +98,7 @@ pub struct CommandExecResult {
     pub stderr: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn ai_chat_cancel(state: State<'_, AiState>, request_id: String) -> Result<(), String> {
     if let Ok(map) = state.cancellations.lock() {
         if let Some(flag) = map.get(&request_id) {
@@ -108,7 +108,7 @@ pub fn ai_chat_cancel(state: State<'_, AiState>, request_id: String) -> Result<(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_chat_stream(
     app: AppHandle,
     state: State<'_, AiState>,
@@ -695,7 +695,7 @@ pub struct FimRequest {
     pub suffix: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_complete_fim(
     proxy_state: State<'_, ProxyState>,
     req: FimRequest,
@@ -783,12 +783,12 @@ fn clean_fim_output(raw: &str) -> String {
     s.trim_end().to_string()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_run_command(
     cwd: Option<String>,
     command: String,
 ) -> Result<CommandExecResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::async_runtime::spawn_blocking(move || {
         let mut cmd = if cfg!(windows) {
             let mut c = Command::new("powershell.exe");
             c.args(["-NoProfile", "-Command", &command]);
@@ -1012,7 +1012,7 @@ fn parse_ddg_html_results(html: &str, limit: usize) -> Vec<WebSearchResult> {
     results
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_web_search(
     proxy_state: State<'_, ProxyState>,
     query: String,
@@ -1116,7 +1116,7 @@ pub async fn ai_web_search(
     Ok(fallback)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_fetch_webpage(
     proxy_state: State<'_, ProxyState>,
     url: String,
@@ -1155,7 +1155,7 @@ pub async fn ai_fetch_webpage(
     Ok(text.chars().take(limit).collect())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ai_list_models(
     proxy_state: State<'_, ProxyState>,
     provider: String,
