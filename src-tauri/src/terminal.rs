@@ -5,7 +5,7 @@ mod desktop_pty {
     use std::collections::HashMap;
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
-    use tauri::{AppHandle, Emitter, State};
+    use crate::rt::{AppHandle, Emitter, State};
 
     struct PtySession {
         master: Box<dyn MasterPty + Send>,
@@ -267,7 +267,7 @@ mod android_shell {
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command};
     use std::sync::{Arc, Mutex};
-    use tauri::{AppHandle, Emitter, Manager, State};
+    use crate::rt::{AppHandle, Emitter, Manager, State};
 
     struct AndroidPtySession {
         writer: File,

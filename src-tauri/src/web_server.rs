@@ -1,3 +1,4 @@
+#[cfg(feature = "desktop")]
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -6,9 +7,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::rt::{AppHandle, Listener, Manager, State};
+#[cfg(feature = "desktop")]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(feature = "desktop")]
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
+#[cfg(feature = "desktop")]
 use tokio_tungstenite::{
     accept_async_with_config,
     tungstenite::{protocol::WebSocketConfig, Message},
@@ -1199,28 +1203,37 @@ pub async fn dispatch_rpc(app: &AppHandle, cmd: &str, args: Value) -> Result<Val
             )
             .await,
         ),
-        "android_create_project" => to_json(android::android_create_project(
-            s_req(&args, "parentDir")?,
-            s_req(&args, "projectName")?,
-            s_req(&args, "packageName")?,
-            s_req(&args, "template")?,
-            args.get("minSdk").and_then(|v| v.as_u64()).unwrap_or(24) as u32,
-        )),
-        "android_run_action" => to_json(android::android_run_action(
-            app.clone(),
-            app.state::<android::AndroidRunState>(),
-            s_req(&args, "runId")?,
-            s_opt(&args, "workspacePath"),
-            s_req(&args, "actionKind")?,
-            s_opt(&args, "target"),
-            s_opt(&args, "deviceSerial"),
-            s_opt(&args, "extraArgs"),
-            s_opt(&args, "androidSdkOverride"),
-        )),
-        "android_stop_run" => to_json(android::android_stop_run(
-            app.state::<android::AndroidRunState>(),
-            s_req(&args, "runId")?,
-        )),
+        "android_create_project" => to_json(
+            android::android_create_project(
+                s_req(&args, "parentDir")?,
+                s_req(&args, "projectName")?,
+                s_req(&args, "packageName")?,
+                s_req(&args, "template")?,
+                args.get("minSdk").and_then(|v| v.as_u64()).unwrap_or(24) as u32,
+            )
+            .await,
+        ),
+        "android_run_action" => to_json(
+            android::android_run_action(
+                app.clone(),
+                app.state::<android::AndroidRunState>(),
+                s_req(&args, "runId")?,
+                s_opt(&args, "workspacePath"),
+                s_req(&args, "actionKind")?,
+                s_opt(&args, "target"),
+                s_opt(&args, "deviceSerial"),
+                s_opt(&args, "extraArgs"),
+                s_opt(&args, "androidSdkOverride"),
+            )
+            .await,
+        ),
+        "android_stop_run" => to_json(
+            android::android_stop_run(
+                app.state::<android::AndroidRunState>(),
+                s_req(&args, "runId")?,
+            )
+            .await,
+        ),
 
         // Collaboration
         "collab_status" => to_json(collab::collab_status(app.state::<collab::CollabState>()).await),

@@ -10,7 +10,14 @@ mod headless {
     use std::path::PathBuf;
     use std::sync::{Arc, RwLock};
 
+    #[derive(Copy)]
     pub struct State<'a, T: Send + Sync + 'static>(&'a T);
+
+    impl<'a, T: Send + Sync + 'static> Clone for State<'a, T> {
+        fn clone(&self) -> Self {
+            Self(self.0)
+        }
+    }
 
     impl<'a, T: Send + Sync + 'static> Deref for State<'a, T> {
         type Target = T;
@@ -59,6 +66,10 @@ mod headless {
         pub fn default_workspace(&self) -> Option<&PathBuf> {
             self.inner.default_workspace.as_ref()
         }
+
+        pub fn exit(&self, code: i32) -> ! {
+            std::process::exit(code)
+        }
     }
 
     pub struct PathResolver {
@@ -68,6 +79,12 @@ mod headless {
     impl PathResolver {
         pub fn app_data_dir(&self) -> Result<PathBuf, String> {
             Ok(self.data_dir.clone())
+        }
+
+        pub fn app_cache_dir(&self) -> Result<PathBuf, String> {
+            let cache = self.data_dir.join("cache");
+            let _ = std::fs::create_dir_all(&cache);
+            Ok(cache)
         }
     }
 
@@ -118,6 +135,7 @@ mod headless {
     pub trait Manager {
         fn manage<T: Send + Sync + 'static>(&self, state: T) -> bool;
         fn state<T: Send + Sync + 'static>(&self) -> State<'_, T>;
+        fn try_state<T: Send + Sync + 'static>(&self) -> Option<State<'_, T>>;
         fn path(&self) -> PathResolver;
     }
 
@@ -132,20 +150,19 @@ mod headless {
         }
 
         fn state<T: Send + Sync + 'static>(&self) -> State<'_, T> {
+            self.try_state::<T>()
+                .unwrap_or_else(|| panic!("Managed state missing for {:?}", std::any::type_name::<T>()))
+        }
+
+        fn try_state<T: Send + Sync + 'static>(&self) -> Option<State<'_, T>> {
             let tid = TypeId::of::<T>();
-            let ptr = {
-                let map = self.inner.states.read().expect("state lock poisoned");
-                let arc = map
-                    .get(&tid)
-                    .unwrap_or_else(|| panic!("Managed state missing for {:?}", std::any::type_name::<T>()));
-                let any_ref: &dyn Any = arc.as_ref();
-                let concrete = any_ref
-                    .downcast_ref::<T>()
-                    .expect("Managed state type mismatch");
-                concrete as *const T
-            };
+            let map = self.inner.states.read().ok()?;
+            let arc = map.get(&tid)?;
+            let any_ref: &dyn Any = arc.as_ref();
+            let concrete = any_ref.downcast_ref::<T>()?;
+            let ptr = concrete as *const T;
             // SAFETY: Arc<dyn Any> stays pinned inside AppHandle::inner.states for AppHandle's lifetime.
-            State(unsafe { &*ptr })
+            Some(State(unsafe { &*ptr }))
         }
 
         fn path(&self) -> PathResolver {

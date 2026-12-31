@@ -2146,7 +2146,7 @@ async fn ensure_decompiler_jar(
 ) -> Result<PathBuf, String> {
     use futures_util::StreamExt;
     use std::io::Write;
-    use tauri::Manager;
+    use crate::rt::Manager;
 
     let app_data = app
         .path()
