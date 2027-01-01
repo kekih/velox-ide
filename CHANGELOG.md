@@ -4,6 +4,24 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.7] - 2027-01-01
+
+### 🇷🇺 Русский (Только ПК — тема macOS Sequoia Studio)
+- **Полный пространственный Liquid Glass редизайн IDE в режиме `macos-dock` ([App.tsx](src/App.tsx), [ActivityBar.tsx](src/components/ActivityBar.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [styles.css](src/styles.css), [themes.ts](src/themes.ts)):**
+  - **Парящие стеклянные окна на рабочем столе:** боковая панель (Finder-окно), редактор кода (Xcode-окно) и панель терминала/проблем (iTerm2-окно) разделены воздушным пространством над атмосферным тёмным фоном, скруглёнными рамками (`16px`), верхним световым бликом и матовым размытием `Liquid Glass`.
+  - **Интерактивные светофоры (`● ● ●`) и переключатель сайдбара** в шапках окон Проводника и Редактора, а также единая панель вкладок-пилюль в стиле Safari / Xcode.
+  - **Обновлённый Apple Menu Bar сверху:** фирменный знак Velox, капсула **Spotlight (`Ctrl+P`)** по центру для быстрого открытия файлов и живые часы с датой в системном углу справа.
+  - **Новый macOS App-Icon Dock:** цветные иконки-сквирклы (42×42px с глянцевыми градиентами и бликами по категориям) и плавная **непрерывная гауссова волна увеличения (`onMouseMove`)**, мягко раздвигающая соседние значки при наведении курсора.
+  - **Оформлены в едином стиле macOS:** экран приветствия (сетка карточек Pro Studio), Finder-списки дерева с синим выделением `#0a84ff`, HUD поиска Spotlight (`Ctrl+P`), контекстные меню, модальные окна и раздельные карты Системных настроек.
+
+### 🇺🇸 English (Desktop PC Only — macOS Sequoia Studio Theme)
+- **Complete Spatial Liquid Glass Visual Redesign for `macos-dock` Layout ([App.tsx](src/App.tsx), [ActivityBar.tsx](src/components/ActivityBar.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [styles.css](src/styles.css), [themes.ts](src/themes.ts)):**
+  - **Floating Desktop Glass Windows:** Explorer sidebar, Editor stage, and Terminal drawer render as independent frosted `16px` rounded windows floating over a twilight desktop atmosphere with top specular rim highlights.
+  - **Interactive macOS Traffic Lights (`● ● ●`), Sidebar Toggle & Safari/Xcode Pill Tabs** with transparent pill drag splitters between panes.
+  - **Apple-style Top Menu Bar:** Velox geometric emblem, centered **Spotlight (`Ctrl+P`)** quick-open capsule, grouped Control Center pills, and a live tabular **Menubar Date & Clock**.
+  - **macOS Squircle App-Icon Dock:** bespoke category gradient squircles with specular top sheen and continuous cursor-driven Gaussian magnification wave.
+  - **Unified Native Polish:** macOS Pro Studio Welcome grid, Finder inset selection rows, frosted Spotlight HUD, context menus, and System Settings preference cards.
+
 ## [0.8.6] - 2026-12-31
 
 ### 🇷🇺 Русский (ПК Windows/Linux, Android 15+ и VPS Server)

@@ -62,6 +62,7 @@ interface StatusBarProps {
   onOpenGit: () => void;
   onOpenSettings: () => void;
   onOpenGuides: () => void;
+  onOpenQuickOpen?: () => void;
 }
 
 export function StatusBar({
@@ -99,10 +100,37 @@ export function StatusBar({
   onOpenGit,
   onOpenSettings,
   onOpenGuides,
+  onOpenQuickOpen,
 }: StatusBarProps) {
   const s = getStrings(language);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const modeWrapRef = useRef<HTMLDivElement | null>(null);
+  const [clockText, setClockText] = useState(() =>
+    new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date())
+  );
+
+  useEffect(() => {
+    const updateClock = () => {
+      setClockText(
+        new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date())
+      );
+    };
+    updateClock();
+    const id = window.setInterval(updateClock, 15000);
+    return () => window.clearInterval(id);
+  }, [language]);
 
   useEffect(() => {
     if (!modeMenuOpen) return;
@@ -129,6 +157,16 @@ export function StatusBar({
   return (
     <footer className={`status-bar ${position === "top" ? "status-bar-top" : ""}`}>
       <div className="status-left">
+        {position === "top" && (
+          <span className="macos-menubar-mark" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4.5 5.2L12 20.5L19.5 5.2H15.6L12 13.1L8.4 5.2H4.5Z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+        )}
         <span className="status-brand">VELOX</span>
         <div className="status-mode-wrap" ref={modeWrapRef}>
           <button
@@ -264,6 +302,24 @@ export function StatusBar({
         </button>
         {statusMessage && <span className="status-toast">{statusMessage}</span>}
       </div>
+
+      {position === "top" && onOpenQuickOpen && (
+        <div className="status-center">
+          <button
+            type="button"
+            className="macos-spotlight-pill"
+            onClick={onOpenQuickOpen}
+            title={language === "ru" ? "Spotlight / Быстрое открытие (Ctrl+P)" : "Spotlight Quick Open (Ctrl+P)"}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <span className="macos-spotlight-folder">{folderName}</span>
+            <kbd className="macos-spotlight-kbd">Ctrl+P</kbd>
+          </button>
+        </div>
+      )}
 
       <div className="status-right">
         {extensionStatusItems.map((extItem) => (
@@ -404,6 +460,11 @@ export function StatusBar({
         >
           <Settings size={12} />
         </button>
+        {position === "top" && (
+          <span className="macos-menubar-clock" aria-label="System Clock">
+            {clockText}
+          </span>
+        )}
       </div>
     </footer>
   );

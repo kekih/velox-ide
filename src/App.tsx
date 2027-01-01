@@ -25,6 +25,7 @@ import {
   Hammer,
   Layers,
   Package,
+  PanelLeft,
   Search,
   Settings,
   Smartphone,
@@ -3414,6 +3415,55 @@ export function App() {
           display: sidebarOpen || isMobileLayout ? undefined : "none",
         }}
       >
+        {isMacDockLayout && (
+          <div className="macos-window-bar">
+            <div className="macos-traffic-lights" aria-label="Window Controls">
+              <button
+                type="button"
+                className="macos-tl close"
+                title={settings.language === "ru" ? "Скрыть панель" : "Hide Sidebar"}
+                onClick={() => setSidebarOpen(false)}
+              />
+              <button
+                type="button"
+                className="macos-tl minimize"
+                title={settings.language === "ru" ? "Компактная ширина" : "Compact Width"}
+                onClick={() => setSidebarWidth(235)}
+              />
+              <button
+                type="button"
+                className="macos-tl zoom"
+                title={settings.language === "ru" ? "Развернуть ширину" : "Expand Width"}
+                onClick={() =>
+                  setSidebarWidth((w) => (w >= 340 ? 275 : 370))
+                }
+              />
+            </div>
+            <span className="macos-window-title">
+              {sidebarView === "ai"
+                ? settings.language === "ru"
+                  ? "ИИ-Агент"
+                  : "AI Studio"
+                : sidebarView === "git"
+                ? "Git Control"
+                : sidebarView === "search"
+                ? settings.language === "ru"
+                  ? "Поиск"
+                  : "Find"
+                : sidebarView === "mcp"
+                ? "MCP"
+                : sidebarView === "collab"
+                ? "Collab"
+                : sidebarView === "extensions"
+                ? settings.language === "ru"
+                  ? "Расширения"
+                  : "Extensions"
+                : settings.language === "ru"
+                ? "Навигатор"
+                : "Finder"}
+            </span>
+          </div>
+        )}
         {sidebarView === "explorer" && (
           <FileTree
             workspacePath={workspacePath}
@@ -4052,7 +4102,9 @@ export function App() {
 
   return (
     <div
-      className={`ide-shell ${hasWallpaper ? "has-wallpaper" : ""} ${
+      className={`ide-shell ${isMacDockLayout ? "macos-layout" : ""} ${
+        hasWallpaper ? "has-wallpaper" : ""
+      } ${
         settings.ideMode === "idea"
           ? "idea-mode"
           : settings.ideMode === "pycharm"
@@ -4378,6 +4430,17 @@ export function App() {
           }}
           onOpenSettings={openSettingsTab}
           onOpenGuides={openGuidesTab}
+          onOpenQuickOpen={() => {
+            if (
+              workspacePath ||
+              (collabSnapshot.active && collabSnapshot.mode === "guest")
+            ) {
+              if (workspacePath) void refreshWorkspaceIndex();
+              setQuickOpenVisible(true);
+            } else {
+              void handleOpenFolder();
+            }
+          }}
         />
       )}
       {isMobileLayout && (
@@ -4723,8 +4786,88 @@ export function App() {
 
         <main className="workspace-column">
           <div className="editor-area">
+            {isMacDockLayout && tabs.length === 0 && (
+              <div className="macos-editor-windowbar">
+                <div className="macos-tabs-leading">
+                  <div className="macos-traffic-lights" aria-label="Editor Window Controls">
+                    <button
+                      type="button"
+                      className="macos-tl close"
+                      title={settings.language === "ru" ? "Скрыть терминал" : "Close Drawer"}
+                      onClick={() => setBottomPanelOpen(false)}
+                    />
+                    <button
+                      type="button"
+                      className="macos-tl minimize"
+                      title={settings.language === "ru" ? "Скрыть/показать боковую панель" : "Toggle Sidebar"}
+                      onClick={() => setSidebarOpen((v) => !v)}
+                    />
+                    <button
+                      type="button"
+                      className="macos-tl zoom"
+                      title={settings.language === "ru" ? "Фокус на редакторе" : "Focus Editor"}
+                      onClick={() => {
+                        setSidebarOpen((v) => !v);
+                        setBottomPanelOpen(false);
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={`macos-sidebar-toggle ${sidebarOpen ? "active" : ""}`}
+                    onClick={() => setSidebarOpen((v) => !v)}
+                    title={settings.language === "ru" ? "Боковая панель" : "Toggle Sidebar"}
+                  >
+                    <PanelLeft size={14} />
+                  </button>
+                </div>
+                <div className="macos-editor-windowtitle">
+                  {workspacePath
+                    ? workspacePath.split("/").pop() || "Velox Studio"
+                    : "Velox Studio"}
+                </div>
+                <div style={{ width: 72 }} />
+              </div>
+            )}
             {tabs.length > 0 && (
               <div className="editor-tabs">
+                {isMacDockLayout && (
+                  <div className="macos-tabs-leading">
+                    <div className="macos-traffic-lights" aria-label="Editor Window Controls">
+                      <button
+                        type="button"
+                        className="macos-tl close"
+                        title={settings.language === "ru" ? "Закрыть вкладку" : "Close Active Tab"}
+                        onClick={() => {
+                          if (activeTabId) closeTab(activeTabId);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="macos-tl minimize"
+                        title={settings.language === "ru" ? "Свернуть терминал" : "Toggle Terminal"}
+                        onClick={() => setBottomPanelOpen((v) => !v)}
+                      />
+                      <button
+                        type="button"
+                        className="macos-tl zoom"
+                        title={settings.language === "ru" ? "Режим фокуса" : "Focus Mode"}
+                        onClick={() => {
+                          setSidebarOpen((v) => !v);
+                          setBottomPanelOpen(false);
+                        }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className={`macos-sidebar-toggle ${sidebarOpen ? "active" : ""}`}
+                      onClick={() => setSidebarOpen((v) => !v)}
+                      title={settings.language === "ru" ? "Боковая панель" : "Toggle Sidebar"}
+                    >
+                      <PanelLeft size={14} />
+                    </button>
+                  </div>
+                )}
                 {tabs.map((tab) => (
                   <div
                     key={tab.id}
@@ -5126,6 +5269,11 @@ export function App() {
                   </div>
                 ) : (
                   <div className="welcome-screen">
+                    {isMacDockLayout && (
+                      <div className="macos-welcome-eyebrow">
+                        <span>macOS Sequoia Edition</span>
+                      </div>
+                    )}
                     <div className="welcome-logo">VELOX IDE</div>
                     <p className="welcome-subtitle">{ui.welcomeSubtitle}</p>
                     <div className="welcome-actions">
@@ -5738,6 +5886,17 @@ export function App() {
           }}
           onOpenSettings={openSettingsTab}
           onOpenGuides={openGuidesTab}
+          onOpenQuickOpen={() => {
+            if (
+              workspacePath ||
+              (collabSnapshot.active && collabSnapshot.mode === "guest")
+            ) {
+              if (workspacePath) void refreshWorkspaceIndex();
+              setQuickOpenVisible(true);
+            } else {
+              void handleOpenFolder();
+            }
+          }}
         />
       )}
 

@@ -408,29 +408,19 @@ export const CUSTOM_CSS_PRESETS: Array<{
 }> = [
   {
     id: "macos-dock",
-    label: "macOS Sequoia Dock (Dock + Top Bar)",
-    description: "Плавающий macOS док задач с увеличением иконок внизу + верхняя строка состояния (ПК).",
+    label: "macOS Sequoia Studio (Liquid Glass + Dock)",
+    description:
+      "Полный пространственный macOS-дизайн: парящие стеклянные окна со светофорами, верхний Menu Bar с часами и Spotlight, iOS/macOS Squircle Dock с плавной волной.",
     layoutStyle: "macos-dock",
-    css: `/* Velox macOS Sequoia Dock & Top Bar */
-.status-bar.status-bar-top {
-  height: 30px;
-  background: rgba(14, 17, 24, 0.86);
-  backdrop-filter: blur(20px) saturate(150%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    css: `/* Velox macOS Sequoia Studio — Liquid Glass Overdrive */
+.ide-shell.macos-layout .macos-dock {
+  background: rgba(16, 20, 30, 0.72);
+  backdrop-filter: blur(36px) saturate(210%);
 }
-
-.macos-dock {
-  background: rgba(19, 23, 33, 0.78);
-  backdrop-filter: blur(26px) saturate(175%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 20px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 16px 40px rgba(0, 0, 0, 0.55);
-}
-
-.macos-dock-tile {
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.ide-shell.macos-layout .editor-area,
+.ide-shell.macos-layout .sidebar,
+.ide-shell.macos-layout .terminal-panel {
+  border-color: rgba(255, 255, 255, 0.14);
 }`,
   },
   {

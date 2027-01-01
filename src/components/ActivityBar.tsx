@@ -106,12 +106,22 @@ export function ActivityBar({
   const isRu = language === "ru";
   const barRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
+  const dockItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const rafRef = useRef<number | null>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [hoveredDockIdx, setHoveredDockIdx] = useState<number | null>(null);
+  const [dockPointerX, setDockPointerX] = useState<number | null>(null);
   const [popPos, setPopPos] = useState<{ left: number; top?: number; bottom?: number }>({
     left: 54,
     top: 80,
   });
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
 
   const isVisible = (id: string) => !hiddenIds.includes(id);
 
@@ -482,7 +492,20 @@ export function ActivityBar({
           ref={barRef}
           className="activity-bar macos-dock"
           aria-label="Dock"
-          onMouseLeave={() => setHoveredDockIdx(null)}
+          onMouseMove={(e) => {
+            const nextX = e.clientX;
+            if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+            rafRef.current = requestAnimationFrame(() => {
+              setDockPointerX(nextX);
+            });
+          }}
+          onMouseLeave={() => {
+            if (rafRef.current !== null) {
+              cancelAnimationFrame(rafRef.current);
+              rafRef.current = null;
+            }
+            setDockPointerX(null);
+          }}
           onContextMenu={(e) => {
             if (!onToggleHiddenId) return;
             e.preventDefault();
@@ -493,36 +516,50 @@ export function ActivityBar({
           {dockItems.map((item, idx) => {
             const prev = idx > 0 ? dockItems[idx - 1] : null;
             const showDivider = Boolean(prev && prev.group !== item.group);
-            const dist =
-              hoveredDockIdx === null ? 99 : Math.abs(idx - hoveredDockIdx);
-            const liftStyle: React.CSSProperties =
-              dist === 0
-                ? { transform: "translateY(-9px) scale(1.24)" }
-                : dist === 1
-                ? { transform: "translateY(-4px) scale(1.1)" }
-                : dist === 2
-                ? { transform: "translateY(-1.5px) scale(1.03)" }
-                : { transform: "translateY(0) scale(1)" };
+
+            let scale = 1;
+            let lift = 0;
+            let spread = 0;
+            if (dockPointerX !== null) {
+              const btnEl = dockItemRefs.current[idx];
+              if (btnEl) {
+                const r = btnEl.getBoundingClientRect();
+                const center = r.left + r.width / 2;
+                const dist = Math.abs(dockPointerX - center);
+                const influence = Math.exp(-(dist * dist) / (2 * 58 * 58));
+                scale = 1 + 0.42 * influence;
+                lift = -12 * influence;
+                spread = 7 * influence;
+              }
+            }
+
+            const liftStyle: React.CSSProperties = {
+              transform: `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})`,
+              marginInline: `${spread.toFixed(2)}px`,
+            };
 
             return (
               <div key={item.id} className="macos-dock-slot">
                 {showDivider && <span className="macos-dock-divider" aria-hidden="true" />}
                 <button
+                  ref={(el) => {
+                    dockItemRefs.current[idx] = el;
+                  }}
                   type="button"
+                  data-dock-id={item.id}
                   className={`macos-dock-item ${item.active ? "active" : ""}`}
                   style={liftStyle}
-                  onMouseEnter={() => setHoveredDockIdx(idx)}
                   onClick={item.onClick}
                   aria-label={item.label}
                 >
                   <span className="macos-dock-tooltip">{item.label}</span>
                   <span
                     className="macos-dock-tile"
+                    data-dock-id={item.id}
                     style={
                       item.active && item.accentTint
                         ? {
-                            borderColor: `${item.accentTint}66`,
-                            backgroundColor: `${item.accentTint}1c`,
+                            boxShadow: `0 0 0 1.5px ${item.accentTint}aa, 0 8px 20px rgba(0, 0, 0, 0.45)`,
                           }
                         : undefined
                     }

@@ -8579,35 +8579,734 @@ button,
 }
 
 /* ============================================================================
-   macOS Sequoia Dock + Top Menubar Status Strip (Desktop PC Only)
+   macOS Sequoia Studio — Complete Spatial Liquid Glass Redesign (Desktop PC Only)
    ============================================================================ */
 
-.status-bar.status-bar-top {
-  height: 30px;
-  padding: 0 12px;
-  background: rgba(14, 17, 24, 0.88);
-  backdrop-filter: blur(20px) saturate(150%);
+.ide-shell.macos-layout {
+  --mac-glass-bg: rgba(16, 20, 29, 0.74);
+  --mac-glass-editor: rgba(13, 16, 24, 0.82);
+  --mac-glass-bar: rgba(11, 14, 21, 0.72);
+  --mac-glass-border: rgba(255, 255, 255, 0.115);
+  --mac-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --mac-blue: #0a84ff;
+  background:
+    radial-gradient(120% 90% at 15% 0%, rgba(28, 63, 128, 0.32) 0%, transparent 52%),
+    radial-gradient(95% 85% at 88% 12%, rgba(16, 92, 118, 0.24) 0%, transparent 50%),
+    radial-gradient(100% 70% at 50% 100%, rgba(30, 41, 74, 0.36) 0%, transparent 60%),
+    linear-gradient(160deg, #070a11 0%, #0b101b 48%, #070910 100%);
+}
+
+.ide-shell.macos-layout.has-wallpaper {
+  background: transparent;
+}
+
+.ide-shell.macos-layout ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ide-shell.macos-layout ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+.ide-shell.macos-layout ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+/* Apple Top Menu Bar */
+.ide-shell.macos-layout .status-bar.status-bar-top {
+  height: 32px;
+  padding: 0 14px;
+  background: var(--mac-glass-bar);
+  backdrop-filter: blur(28px) saturate(185%);
   border-top: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
   font-variant-numeric: tabular-nums;
+  color: rgba(241, 245, 249, 0.88);
   z-index: 45;
+  gap: 10px;
+}
+
+.macos-menubar-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #f8fafc;
+  opacity: 0.94;
+}
+
+.ide-shell.macos-layout .status-brand {
+  color: #f8fafc;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-size: 12px;
+}
+
+.ide-shell.macos-layout .status-mode-pill {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 9px;
+  height: 21px;
+  font-size: 11px;
+}
+
+.ide-shell.macos-layout .status-mode-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ide-shell.macos-layout .status-left {
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.ide-shell.macos-layout .status-right {
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.status-center {
+  flex: 1 1 auto;
+  min-width: 110px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+@media (max-width: 1220px) {
+  .ide-shell.macos-layout .status-center {
+    display: none;
+  }
+}
+
+.macos-spotlight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  max-width: 310px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: rgba(226, 232, 240, 0.82);
+  font-size: 11.5px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.macos-spotlight-pill:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.macos-spotlight-folder {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.macos-spotlight-kbd {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(203, 213, 225, 0.82);
+}
+
+.macos-menubar-clock {
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #f1f5f9;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ide-shell.macos-layout .status-item.clickable {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ide-shell.macos-layout .status-item.clickable:hover {
+  background: rgba(255, 255, 255, 0.11);
 }
 
 .status-mode-menu.menu-below {
   bottom: auto;
-  top: calc(100% + 6px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  top: calc(100% + 8px);
+  border-radius: 12px;
+  background: rgba(18, 22, 32, 0.92);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.62);
 }
+
+/* Spatial Desktop Stage & Floating Glass Windows */
+.ide-shell.macos-layout .ide-main {
+  padding: 10px 14px 4px;
+  gap: 0;
+  background: transparent;
+}
+
+.ide-shell.macos-layout .resizer-vertical {
+  width: 10px;
+  background: transparent;
+  position: relative;
+}
+
+.ide-shell.macos-layout .resizer-vertical::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  opacity: 0;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.ide-shell.macos-layout .resizer-vertical:hover {
+  background: transparent;
+}
+
+.ide-shell.macos-layout .resizer-vertical:hover::after {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.ide-shell.macos-layout .resizer-horizontal {
+  height: 10px;
+  background: transparent;
+  position: relative;
+}
+
+.ide-shell.macos-layout .resizer-horizontal::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  opacity: 0;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.ide-shell.macos-layout .resizer-horizontal:hover {
+  background: transparent;
+}
+
+.ide-shell.macos-layout .resizer-horizontal:hover::after {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+/* macOS Traffic Lights */
+.macos-window-bar {
+  height: 34px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.025);
+  flex-shrink: 0;
+}
+
+.macos-window-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(203, 213, 225, 0.72);
+  letter-spacing: 0.02em;
+}
+
+.macos-traffic-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.macos-tl {
+  width: 11.5px;
+  height: 11.5px;
+  border-radius: 999px;
+  padding: 0;
+  position: relative;
+  border: 0.5px solid rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.macos-tl:hover {
+  transform: scale(1.08);
+  filter: brightness(1.1);
+}
+
+.macos-tl.close {
+  background: #ff5f57;
+}
+
+.macos-tl.minimize {
+  background: #febc2e;
+}
+
+.macos-tl.zoom {
+  background: #28c840;
+}
+
+.macos-tabs-leading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 10px;
+  margin-right: 4px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.macos-sidebar-toggle {
+  width: 26px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.macos-sidebar-toggle:hover,
+.macos-sidebar-toggle.active {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+}
+
+.macos-editor-windowbar {
+  height: 40px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.025);
+  flex-shrink: 0;
+}
+
+.macos-editor-windowbar .macos-tabs-leading {
+  border-right: none;
+  padding-right: 0;
+}
+
+.macos-editor-windowtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.88);
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Floating Finder Sidebar Window */
+.ide-shell.macos-layout .sidebar {
+  border-radius: 16px;
+  background: var(--mac-glass-bg);
+  backdrop-filter: blur(32px) saturate(185%);
+  border: 1px solid var(--mac-glass-border);
+  box-shadow: var(--mac-glass-specular), 0 22px 54px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.ide-shell.macos-layout .sidebar-header {
+  height: 34px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  background: transparent;
+  padding: 0 12px;
+}
+
+.ide-shell.macos-layout .tree-row,
+.ide-shell.macos-layout .git-file-row,
+.ide-shell.macos-layout .outline-row {
+  margin: 1px 8px;
+  border-radius: 7px;
+  transition: background-color 0.12s ease;
+}
+
+.ide-shell.macos-layout .tree-row:hover,
+.ide-shell.macos-layout .git-file-row:hover,
+.ide-shell.macos-layout .outline-row:hover {
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.ide-shell.macos-layout .tree-row.active {
+  background: rgba(10, 132, 255, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.45);
+  color: #ffffff;
+}
+
+/* Floating Xcode Editor Window */
+.ide-shell.macos-layout .workspace-column {
+  background: transparent;
+  gap: 0;
+  min-height: 0;
+}
+
+.ide-shell.macos-layout .editor-area {
+  border-radius: 16px;
+  background: var(--mac-glass-editor);
+  backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--mac-glass-border);
+  box-shadow: var(--mac-glass-specular), 0 24px 58px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.ide-shell.macos-layout .editor-tabs {
+  height: 42px;
+  padding: 0 12px;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.ide-shell.macos-layout .editor-tab {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border-right: none;
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: rgba(203, 213, 225, 0.72);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ide-shell.macos-layout .editor-tab:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f8fafc;
+}
+
+.ide-shell.macos-layout .editor-tab.active {
+  background: rgba(255, 255, 255, 0.115);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.ide-shell.macos-layout .html-mode-switcher {
+  margin-left: auto;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ide-shell.macos-layout .html-mode-btn {
+  border-radius: 6px;
+}
+
+.ide-shell.macos-layout .breadcrumbs-bar {
+  height: 26px;
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.018);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  font-size: 11.5px;
+}
+
+.ide-shell.macos-layout .editor-stage {
+  background: rgba(9, 12, 18, 0.45);
+}
+
+.ide-shell.macos-layout .codemirror-host .cm-editor {
+  background: transparent !important;
+}
+
+.ide-shell.macos-layout .codemirror-host .cm-gutters {
+  background: rgba(8, 11, 17, 0.35) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+/* Pro Studio Welcome Stage */
+.ide-shell.macos-layout .welcome-screen {
+  position: relative;
+  background:
+    radial-gradient(70% 55% at 50% 28%, rgba(56, 189, 248, 0.08) 0%, transparent 65%),
+    transparent;
+}
+
+.macos-welcome-eyebrow {
+  margin-bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.ide-shell.macos-layout .welcome-logo {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+}
+
+.ide-shell.macos-layout .welcome-subtitle {
+  color: rgba(148, 163, 184, 0.92);
+  margin: 8px 0 28px;
+}
+
+.ide-shell.macos-layout .welcome-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(230px, 270px));
+  max-width: 560px;
+  gap: 10px;
+}
+
+.ide-shell.macos-layout .welcome-card {
+  width: 100%;
+  padding: 13px 15px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.ide-shell.macos-layout .welcome-card > svg {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+
+.ide-shell.macos-layout .welcome-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(96, 165, 250, 0.45);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* Floating iTerm2 Terminal Window */
+.ide-shell.macos-layout .terminal-panel {
+  border-radius: 16px;
+  background: rgba(11, 14, 21, 0.86);
+  backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--mac-glass-border);
+  box-shadow: var(--mac-glass-specular), 0 18px 46px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+}
+
+.ide-shell.macos-layout .terminal-header {
+  height: 36px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.ide-shell.macos-layout .panel-mode-tab,
+.ide-shell.macos-layout .terminal-tab {
+  border-radius: 7px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ide-shell.macos-layout .panel-mode-tab.active,
+.ide-shell.macos-layout .terminal-tab.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* macOS System Settings & Toolbars inside Glass Shell */
+.ide-shell.macos-layout .settings-page {
+  background: transparent;
+}
+
+.ide-shell.macos-layout .settings-topbar {
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ide-shell.macos-layout .settings-nav {
+  background: rgba(0, 0, 0, 0.22);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 12px 10px;
+}
+
+.ide-shell.macos-layout .settings-nav-item {
+  border-radius: 8px;
+}
+
+.ide-shell.macos-layout .settings-nav-item.active {
+  background: rgba(10, 132, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.45);
+  color: #ffffff;
+}
+
+.ide-shell.macos-layout .setting-row {
+  padding: 13px 14px;
+  margin-bottom: 6px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ide-shell.macos-layout .theme-card,
+.ide-shell.macos-layout .css-preset-card,
+.ide-shell.macos-layout .wallpaper-preset-card,
+.ide-shell.macos-layout .css-layout-switcher {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.095);
+}
+
+.ide-shell.macos-layout .css-preset-card.active,
+.ide-shell.macos-layout .theme-card.selected {
+  border-color: rgba(10, 132, 255, 0.65);
+  background: rgba(10, 132, 255, 0.12);
+  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.45);
+}
+
+.ide-shell.macos-layout .css-layout-pill.active {
+  background: #0a84ff;
+  border-color: #0a84ff;
+}
+
+.ide-shell.macos-layout .ai-mode-switch {
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.34);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.ide-shell.macos-layout .ai-mode-btn.active {
+  background: #0a84ff;
+}
+
+.ide-shell.macos-layout .primary-btn {
+  background: linear-gradient(180deg, #1b8fff 0%, #006be6 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(10, 132, 255, 0.28);
+}
+
+.ide-shell.macos-layout .secondary-btn {
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+}
+
+.ide-shell.macos-layout .secondary-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.ide-shell.macos-layout .modal-backdrop {
+  background: rgba(4, 7, 13, 0.56);
+  backdrop-filter: blur(8px);
+}
+
+.ide-shell.macos-layout .idea-toolbar {
+  margin: 8px 14px 0;
+  border-radius: 12px;
+  background: rgba(16, 20, 30, 0.72);
+  backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Spotlight Search HUD & Popover Context Menus */
+.ide-shell.macos-layout .quick-open-modal {
+  border-radius: 18px;
+  background: rgba(18, 22, 33, 0.84);
+  backdrop-filter: blur(36px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 30px 70px rgba(0, 0, 0, 0.68);
+}
+
+.ide-shell.macos-layout .quick-open-input-row {
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ide-shell.macos-layout .quick-open-input {
+  font-size: 15px;
+}
+
+.ide-shell.macos-layout .quick-open-item {
+  border-radius: 9px;
+}
+
+.ide-shell.macos-layout .quick-open-item.selected,
+.ide-shell.macos-layout .quick-open-item:hover {
+  background: rgba(10, 132, 255, 0.25);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.45);
+}
+
+.ide-shell.macos-layout .velox-ctx-menu {
+  border-radius: 11px;
+  padding: 5px;
+  background: rgba(20, 24, 35, 0.86);
+  backdrop-filter: blur(30px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 18px 42px rgba(0, 0, 0, 0.62);
+}
+
+.ide-shell.macos-layout .velox-ctx-item {
+  border-radius: 6px;
+}
+
+.ide-shell.macos-layout .velox-ctx-item:hover {
+  background: #0a84ff;
+  color: #ffffff;
+}
+
+/* ============================================================================
+   macOS Sequoia App-Icon Dock (Bottom Shelf with Gaussian Magnification)
+   ============================================================================ */
 
 .macos-dock-stage {
   flex-shrink: 0;
   display: flex;
   justify-content: center;
   align-items: flex-end;
-  padding: 4px 16px 10px;
+  padding: 4px 16px 12px;
   background: transparent;
   pointer-events: none;
-  z-index: 40;
+  z-index: 45;
 }
 
 .activity-bar.macos-dock {
@@ -8615,34 +9314,35 @@ button,
   width: auto;
   max-width: calc(100vw - 32px);
   height: auto;
-  min-height: 54px;
+  min-height: 60px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 6px 11px 8px;
-  border-radius: 18px;
-  background: rgba(18, 22, 32, 0.82);
-  backdrop-filter: blur(24px) saturate(170%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  gap: 7px;
+  padding: 8px 14px 10px;
+  border-radius: 22px;
+  background: rgba(17, 21, 31, 0.72);
+  backdrop-filter: blur(34px) saturate(200%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 14px 36px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28),
+    0 20px 46px rgba(0, 0, 0, 0.58);
   overflow: visible;
 }
 
 .macos-dock-slot {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   flex-shrink: 0;
 }
 
 .macos-dock-divider {
   width: 1px;
-  height: 26px;
+  height: 30px;
   margin: 0 4px;
-  background: rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 1px;
 }
 
@@ -8654,85 +9354,159 @@ button,
   justify-content: center;
   padding: 0;
   transform-origin: bottom center;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  transition:
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
+    margin 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, margin;
 }
 
 .macos-dock-tile {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
-  background: rgba(255, 255, 255, 0.048);
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  color: #ffffff;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 14px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  transition: filter 0.14s ease, box-shadow 0.14s ease;
+}
+
+.macos-dock-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 52% 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
 }
 
 .macos-dock-item:hover .macos-dock-tile {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.2);
+  filter: brightness(1.08);
 }
 
-.macos-dock-item.active .macos-dock-tile {
-  color: var(--text-primary);
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(59, 130, 246, 0.48);
+/* Bespoke macOS App Squircle Palettes */
+.macos-dock-tile[data-dock-id="explorer"] {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 62%, #1d4ed8 100%);
+}
+.macos-dock-tile[data-dock-id="search"] {
+  background: linear-gradient(180deg, #64748b 0%, #334155 100%);
+}
+.macos-dock-tile[data-dock-id="git"] {
+  background: linear-gradient(180deg, #fb923c 0%, #ea580c 100%);
+}
+.macos-dock-tile[data-dock-id="outline"] {
+  background: linear-gradient(180deg, #94a3b8 0%, #475569 100%);
+}
+.macos-dock-tile[data-dock-id="maven"] {
+  background: linear-gradient(180deg, #f97316 0%, #c2410c 100%);
+}
+.macos-dock-tile[data-dock-id="python"] {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+}
+.macos-dock-tile[data-dock-id="android"] {
+  background: linear-gradient(180deg, #1f2937 0%, #0f172a 100%);
+}
+.macos-dock-tile[data-dock-id="ai"] {
+  background: linear-gradient(180deg, #818cf8 0%, #4f46e5 100%);
+}
+.macos-dock-tile[data-dock-id="mcp"] {
+  background: linear-gradient(180deg, #22d3ee 0%, #0284c7 100%);
+}
+.macos-dock-tile[data-dock-id="collab"] {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+}
+.macos-dock-tile[data-dock-id="extensions"] {
+  background: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
+}
+.macos-dock-tile[data-dock-id="browser"] {
+  background: linear-gradient(180deg, #38bdf8 0%, #0369a1 100%);
+}
+.macos-dock-tile[data-dock-id="terminal"] {
+  background: linear-gradient(180deg, #27272a 0%, #09090b 100%);
+  color: #4ade80;
+}
+.macos-dock-tile[data-dock-id="open-folder"] {
+  background: linear-gradient(180deg, #60a5fa 0%, #1d4ed8 100%);
+}
+.macos-dock-tile[data-dock-id="guides"] {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+}
+.macos-dock-tile[data-dock-id="customize"] {
+  background: linear-gradient(180deg, #475569 0%, #1e293b 100%);
+}
+.macos-dock-tile[data-dock-id="settings"] {
+  background: linear-gradient(180deg, #71717a 0%, #3f3f46 100%);
 }
 
 .macos-dock-tooltip {
   position: absolute;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 12px);
   left: 50%;
-  transform: translateX(-50%) translateY(4px);
+  transform: translateX(-50%) translateY(4px) scale(0.95);
   padding: 4px 10px;
   border-radius: 7px;
-  background: rgba(16, 19, 28, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
-  color: #f1f5f9;
+  background: rgba(15, 18, 27, 0.94);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  color: #f8fafc;
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.12s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 80;
+}
+
+.macos-dock-tooltip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: rgba(15, 18, 27, 0.94);
 }
 
 .macos-dock-item:hover .macos-dock-tooltip {
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  transform: translateX(-50%) translateY(0) scale(1);
 }
 
 .activity-badge.dock-badge {
-  right: -3px;
-  top: -3px;
+  right: -4px;
+  top: -4px;
   bottom: auto;
-  min-width: 16px;
-  height: 16px;
-  font-size: 9.5px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  min-width: 17px;
+  height: 17px;
+  font-size: 10px;
+  background: #ef4444;
+  border: 1.5px solid rgba(15, 18, 27, 0.9);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
 .macos-dock-dot {
   position: absolute;
-  bottom: -5px;
+  bottom: -6px;
   left: 50%;
   transform: translateX(-50%);
-  width: 4px;
-  height: 4px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 999px;
-  background: rgba(241, 245, 249, 0.88);
+  background: rgba(248, 250, 252, 0.92);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.45);
 }
 
 .macos-dock-dot.live {
   background: #22c55e;
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
+  box-shadow: 0 0 7px rgba(34, 197, 94, 0.85);
 }
 
 .css-layout-switcher {
