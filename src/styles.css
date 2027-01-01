@@ -8617,16 +8617,16 @@ button,
 /* Apple Top Menu Bar */
 .ide-shell.macos-layout .status-bar.status-bar-top {
   height: 32px;
-  padding: 0 14px;
+  padding: 0 12px;
   background: var(--mac-glass-bar);
-  backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(14px) saturate(150%);
   border-top: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
   font-variant-numeric: tabular-nums;
   color: rgba(241, 245, 249, 0.88);
   z-index: 45;
-  gap: 10px;
+  gap: 8px;
 }
 
 .macos-menubar-mark {
@@ -8658,27 +8658,56 @@ button,
 }
 
 .ide-shell.macos-layout .status-left {
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  flex-shrink: 1;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ide-shell.macos-layout .status-left > * {
+  flex-shrink: 0;
+}
+
+.ide-shell.macos-layout .status-left .status-workspace-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
 }
 
 .ide-shell.macos-layout .status-right {
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ide-shell.macos-layout .status-right > * {
   flex-shrink: 0;
 }
 
 .status-center {
-  flex: 1 1 auto;
-  min-width: 110px;
+  flex: 0 1 240px;
+  min-width: 0;
+  padding: 0 4px;
   display: flex;
   justify-content: center;
   align-items: center;
   overflow: hidden;
 }
 
-@media (max-width: 1220px) {
+@media (max-width: 1420px) {
+  .ide-shell.macos-layout .status-hide-narrow {
+    display: none;
+  }
+}
+
+@media (max-width: 1180px) {
   .ide-shell.macos-layout .status-center {
     display: none;
   }
@@ -8687,15 +8716,17 @@ button,
 .macos-spotlight-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 22px;
-  max-width: 310px;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 9px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.065);
   border: 1px solid rgba(255, 255, 255, 0.11);
   color: rgba(226, 232, 240, 0.82);
   font-size: 11.5px;
+  overflow: hidden;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -8706,7 +8737,7 @@ button,
 }
 
 .macos-spotlight-folder {
-  max-width: 180px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -8714,6 +8745,7 @@ button,
 }
 
 .macos-spotlight-kbd {
+  flex-shrink: 0;
   font-family: var(--font-ui);
   font-size: 10px;
   padding: 1px 5px;
@@ -9549,6 +9581,127 @@ button,
   color: #ffffff;
   background: var(--accent);
   border-color: var(--accent);
+}
+
+/* Status Bar Item Customizer Grid in Settings */
+.statusbar-customize-card {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.statusbar-customize-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.statusbar-customize-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.statusbar-customize-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.statusbar-customize-check:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+/* Balanced Compositor Containment for Glass Windows */
+.ide-shell.macos-layout .sidebar,
+.ide-shell.macos-layout .editor-area,
+.ide-shell.macos-layout .terminal-panel {
+  contain: layout style;
+  backdrop-filter: blur(14px) saturate(145%);
+}
+
+.ide-shell.macos-layout .activity-bar.macos-dock {
+  backdrop-filter: blur(16px) saturate(160%);
+}
+
+/* Performance Lite Mode (Weak PCs & VPS Browser Sessions) */
+.ide-shell.perf-lite .sidebar,
+.ide-shell.perf-lite .editor-area,
+.ide-shell.perf-lite .terminal-panel,
+.ide-shell.perf-lite .status-bar,
+.ide-shell.perf-lite .activity-bar.macos-dock,
+.ide-shell.perf-lite .quick-open-modal,
+.ide-shell.perf-lite .velox-ctx-menu,
+.ide-shell.perf-lite .idea-toolbar,
+.ide-shell.perf-lite .modal-backdrop,
+.ide-shell.perf-lite .activity-customize-popover,
+.ide-shell.perf-lite .macos-dock-tooltip {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ide-shell.perf-lite .ide-wallpaper-layer {
+  filter: brightness(0.75) !important;
+}
+
+.ide-shell.perf-lite.macos-layout .sidebar {
+  background: #101520 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+}
+
+.ide-shell.perf-lite.macos-layout .editor-area {
+  background: #0d1119 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+}
+
+.ide-shell.perf-lite.macos-layout .terminal-panel {
+  background: #0b0e15 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+}
+
+.ide-shell.perf-lite.macos-layout .status-bar.status-bar-top {
+  background: #0d1119 !important;
+  box-shadow: none !important;
+}
+
+.ide-shell.perf-lite.macos-layout .activity-bar.macos-dock {
+  background: #121723 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42) !important;
+}
+
+.ide-shell.perf-lite .macos-dock-tile::before {
+  display: none !important;
+}
+
+.ide-shell.perf-lite .macos-dock-item,
+.ide-shell.perf-lite .welcome-card,
+.ide-shell.perf-lite .editor-tab,
+.ide-shell.perf-lite .tree-row {
+  transition: none !important;
+  will-change: auto !important;
+}
+
+.ide-shell.perf-lite .macos-dock-item:hover .macos-dock-tile {
+  transform: translateY(-2px);
+}
+
+.ide-shell.perf-lite .activity-running-dot,
+.ide-shell.perf-lite .macos-dock-dot.live {
+  animation: none !important;
+  box-shadow: none !important;
 }
 
 

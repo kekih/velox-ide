@@ -388,15 +388,23 @@ async fn write_http_response(
     body: &[u8],
 ) {
     let mut head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-cache\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
+    let has_cache = extra_headers
+        .map(|h| h.to_ascii_lowercase().contains("cache-control:"))
+        .unwrap_or(false);
+    if !has_cache {
+        head.push_str("Cache-Control: no-cache\r\n");
+    }
     if let Some(extra) = extra_headers {
         head.push_str(extra);
     }
     head.push_str("\r\n");
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(body).await;
+    let mut packet = Vec::with_capacity(head.len() + body.len());
+    packet.extend_from_slice(head.as_bytes());
+    packet.extend_from_slice(body);
+    let _ = stream.write_all(&packet).await;
     let _ = stream.flush().await;
 }
 
@@ -638,18 +646,26 @@ async fn handle_connection(
         });
 
     if let Some(asset) = asset_opt {
-        let mut extra = None;
-        let cookie_hdr;
+        let mut extra = String::new();
+        if lookup_path.starts_with("assets/") {
+            extra.push_str("Cache-Control: public, max-age=31536000, immutable\r\n");
+        }
         if let Some(qtok) = extract_query_param(raw_target, "token") {
             if qtok == expected_token.as_str() {
-                cookie_hdr = format!(
+                extra.push_str(&format!(
                     "Set-Cookie: velox_web_token={}; Path=/; SameSite=Lax\r\n",
                     expected_token.as_str()
-                );
-                extra = Some(cookie_hdr.as_str());
+                ));
             }
         }
-        write_http_response(&mut stream, "200 OK", &asset.mime_type, extra, &asset.bytes).await;
+        write_http_response(
+            &mut stream,
+            "200 OK",
+            &asset.mime_type,
+            if extra.is_empty() { None } else { Some(&extra) },
+            &asset.bytes,
+        )
+        .await;
     } else {
         write_http_response(
             &mut stream,

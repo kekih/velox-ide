@@ -28,11 +28,15 @@ export const DEFAULT_SETTINGS: VeloxSettings = {
   customCss: "",
   pcLayoutStyle: "macos-dock",
   mobileLayoutMode: "auto",
+  windowTitle: "Velox IDE",
+  statusBarBrandText: "VELOX",
+  performanceMode: "auto",
 
   sidebarPosition: "left",
   showActivityBar: true,
   activityBarHiddenIds: [],
   showStatusBar: true,
+  statusBarHiddenIds: [],
   showBreadcrumbs: true,
   showTabCloseButtons: true,
 
@@ -184,6 +188,12 @@ export function mergeSettings(
     mcpServers: Array.isArray(partial.mcpServers)
       ? partial.mcpServers
       : DEFAULT_SETTINGS.mcpServers,
+    activityBarHiddenIds: Array.isArray(partial.activityBarHiddenIds)
+      ? partial.activityBarHiddenIds
+      : DEFAULT_SETTINGS.activityBarHiddenIds,
+    statusBarHiddenIds: Array.isArray(partial.statusBarHiddenIds)
+      ? partial.statusBarHiddenIds
+      : DEFAULT_SETTINGS.statusBarHiddenIds,
   };
 }
 

@@ -28,6 +28,7 @@ import { discordRpcApi, linuxApi, lspApi, pickBackgroundImageFile, proxyApi, set
 import { isTauriRuntime } from "../api/bridge";
 import { GithubSettingsTab } from "./GithubSettingsTab";
 import { LinuxSettingsTab } from "./LinuxSettingsTab";
+import { STATUS_BAR_ITEM_CATALOG } from "./StatusBar";
 import { VeloxWebSettingsTab } from "./VeloxWebSettingsTab";
 import {
   CUSTOM_CSS_PRESETS,
@@ -1325,7 +1326,20 @@ export function SettingsView({
               "status",
               "breadcrumbs",
               "ui",
-              "font"
+              "font",
+              "title",
+              "окно",
+              "заголовок",
+              "бренд",
+              "поиск",
+              "время",
+              "дата",
+              "clock",
+              "spotlight",
+              "performance",
+              "производительность",
+              "слабый",
+              "vps"
             ) && (
               <section className="settings-section">
                 <h3>{s.catLayout}</h3>
@@ -1596,6 +1610,143 @@ export function SettingsView({
                       patch("showTabCloseButtons", e.target.checked)
                     }
                   />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      {settings.language === "ru"
+                        ? "Название окна IDE"
+                        : "IDE Window Title"}
+                    </div>
+                    <div className="setting-desc">
+                      {settings.language === "ru"
+                        ? "Меняет заголовок окна ПК и вкладки браузера (VPS). Доступны переменные: {folder}, {file}, {mode}, {version}."
+                        : "Overrides the desktop window title and browser tab title (VPS). Variables: {folder}, {file}, {mode}, {version}."}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    placeholder="Velox IDE"
+                    value={settings.windowTitle ?? "Velox IDE"}
+                    onChange={(e) => patch("windowTitle", e.target.value)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      {settings.language === "ru"
+                        ? "Название бренда в верхней панели"
+                        : "Top / Status Bar Brand Label"}
+                    </div>
+                    <div className="setting-desc">
+                      {settings.language === "ru"
+                        ? "Текст рядом с логотипом в верхнем Apple Menu Bar или нижней строке статуса."
+                        : "Custom text shown next to the emblem in the top Menu Bar / Status Bar."}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="setting-text-input"
+                    placeholder="VELOX"
+                    value={settings.statusBarBrandText ?? "VELOX"}
+                    onChange={(e) => patch("statusBarBrandText", e.target.value)}
+                  />
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">
+                      {settings.language === "ru"
+                        ? "Производительность графики (Слабые ПК / VPS)"
+                        : "Graphics Performance Mode (Low-end PC / VPS)"}
+                    </div>
+                    <div className="setting-desc">
+                      {settings.language === "ru"
+                        ? "В режиме Lite убирает тяжёлые blur-эффекты, тени и волну дока — UI мгновенно откликается даже на слабом CPU и через браузер на VPS."
+                        : "Lite mode disables expensive GPU blur layers, heavy shadows, and dock wave motion for instant responsiveness on weak PCs and VPS browsers."}
+                    </div>
+                  </div>
+                  <select
+                    className="select-input"
+                    value={settings.performanceMode ?? "auto"}
+                    onChange={(e) =>
+                      patch(
+                        "performanceMode",
+                        e.target.value as "auto" | "balanced" | "lite"
+                      )
+                    }
+                  >
+                    <option value="auto">
+                      {settings.language === "ru"
+                        ? "Авто (Lite на VPS / слабых ПК)"
+                        : "Auto (Lite on VPS / weak hardware)"}
+                    </option>
+                    <option value="lite">
+                      {settings.language === "ru"
+                        ? "Макс. скорость / Слабый ПК (Lite)"
+                        : "Max Speed / Low-end PC (Lite)"}
+                    </option>
+                    <option value="balanced">
+                      {settings.language === "ru"
+                        ? "Полный Liquid Glass (Все эффекты)"
+                        : "Full Liquid Glass (All Effects)"}
+                    </option>
+                  </select>
+                </div>
+
+                <div className="statusbar-customize-card">
+                  <div className="statusbar-customize-head">
+                    <div>
+                      <div className="setting-label">
+                        {settings.language === "ru"
+                          ? "Элементы верхней и нижней панели (поиск, время/дата, курсор и т.д.)"
+                          : "Top Menu Bar & Status Bar Elements (Search, Clock, Cursor, etc.)"}
+                      </div>
+                      <div className="setting-desc" style={{ maxWidth: "none" }}>
+                        {settings.language === "ru"
+                          ? "Снимайте галочки, чтобы убрать лишнее со строки статуса, или нажимайте ПКМ прямо по панели."
+                          : "Uncheck items to hide them from the top/status bar, or right-click the bar directly."}
+                      </div>
+                    </div>
+                    {(settings.statusBarHiddenIds?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => patch("statusBarHiddenIds", [])}
+                      >
+                        <RotateCcw size={12} />
+                        <span>
+                          {settings.language === "ru" ? "Показать все" : "Show All"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="statusbar-customize-grid">
+                    {STATUS_BAR_ITEM_CATALOG.map((item) => {
+                      const hidden = settings.statusBarHiddenIds ?? [];
+                      const checked = !hidden.includes(item.id);
+                      return (
+                        <label key={item.id} className="statusbar-customize-check">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const next = checked
+                                ? [...hidden, item.id]
+                                : hidden.filter((x) => x !== item.id);
+                              patch("statusBarHiddenIds", next);
+                            }}
+                          />
+                          <span>
+                            {settings.language === "ru" ? item.labelRu : item.labelEn}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               </section>
             )}

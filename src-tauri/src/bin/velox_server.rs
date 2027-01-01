@@ -453,16 +453,32 @@ async fn write_http_response(
     body: &[u8],
 ) {
     let mut head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-cache\r\nX-Frame-Options: SAMEORIGIN\r\nX-Content-Type-Options: nosniff\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nX-Frame-Options: SAMEORIGIN\r\nX-Content-Type-Options: nosniff\r\n",
         body.len()
     );
+    let has_cache_ctrl = extra_headers
+        .map(|h| h.to_ascii_lowercase().contains("cache-control:"))
+        .unwrap_or(false);
+    if !has_cache_ctrl {
+        head.push_str("Cache-Control: no-cache\r\n");
+    }
     if let Some(extra) = extra_headers {
         head.push_str(extra);
     }
     head.push_str("\r\n");
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(body).await;
+    let mut packet = Vec::with_capacity(head.len() + body.len());
+    packet.extend_from_slice(head.as_bytes());
+    packet.extend_from_slice(body);
+    let _ = stream.write_all(&packet).await;
     let _ = stream.flush().await;
+}
+
+fn accepts_gzip(headers_raw: &str) -> bool {
+    headers_raw
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("accept-encoding:"))
+        .map(|line| line.to_ascii_lowercase().contains("gzip"))
+        .unwrap_or(false)
 }
 
 async fn write_redirect(stream: &mut TcpStream, location: &str, extra_headers: Option<&str>) {
@@ -1000,14 +1016,30 @@ async fn handle_server_connection(
         clean_rel
     };
 
-    if let Some((mime, bytes)) = get_embedded_asset(lookup_path).or_else(|| {
+    if let Some((mime, raw_bytes, gz_opt)) = get_embedded_asset(lookup_path).or_else(|| {
         if lookup_path != "index.html" {
             None
         } else {
             get_embedded_asset("index.html")
         }
     }) {
-        write_http_response(&mut stream, "200 OK", mime, None, bytes).await;
+        let mut extra = String::new();
+        if lookup_path.starts_with("assets/") {
+            extra.push_str("Cache-Control: public, max-age=31536000, immutable\r\n");
+        } else {
+            extra.push_str("Cache-Control: no-cache\r\n");
+        }
+        let body = if accepts_gzip(&headers_str) {
+            if let Some(gz) = gz_opt {
+                extra.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+                gz
+            } else {
+                raw_bytes
+            }
+        } else {
+            raw_bytes
+        };
+        write_http_response(&mut stream, "200 OK", mime, Some(&extra), body).await;
     } else {
         write_http_response(
             &mut stream,

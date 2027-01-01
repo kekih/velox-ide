@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkWebPing,
@@ -37,7 +37,6 @@ import {
 import { androidApi, collabApi, discordRpcApi, experimentalApi, extensionsApi, fsApi, gitApi, javaApi, linuxApi, lspApi, mcpApi, pickWorkspaceFolder, proxyApi, pythonApi, updaterApi, webServerApi, webviewSetZoom } from "./api/tauri";
 import { ActivityBar } from "./components/ActivityBar";
 import { AiPanel } from "./components/AiPanel";
-import { AlternativesModal } from "./components/AlternativesModal";
 import { AndroidDevicePanel } from "./components/AndroidDevicePanel";
 import { AndroidLayoutPreview } from "./components/AndroidLayoutPreview";
 import {
@@ -46,9 +45,6 @@ import {
   NewAndroidProjectModal,
 } from "./components/AndroidModals";
 import { AndroidStudioToolbar } from "./components/AndroidStudioToolbar";
-import { ApiPresetsModal } from "./components/ApiPresetsModal";
-import { ArchitectureCanvasModal } from "./components/ArchitectureCanvasModal";
-import { BuiltInBrowser } from "./components/BuiltInBrowser";
 import { CodeEditor } from "./components/CodeEditor";
 import { CollabPanel } from "./components/CollabPanel";
 import { CollabPointerOverlay } from "./components/CollabPointerOverlay";
@@ -62,7 +58,6 @@ import {
 import { DiffViewer } from "./components/DiffViewer";
 import { FileTree } from "./components/FileTree";
 import { GitPanel } from "./components/GitPanel";
-import { GuidesView } from "./components/GuidesView";
 import { HtmlPreview } from "./components/HtmlPreview";
 import {
   GenerateJavaModal,
@@ -70,7 +65,6 @@ import {
   NewJavaProjectModal,
   SearchEverywhereModal,
 } from "./components/IdeaModals";
-import { JarDecompileModal } from "./components/JarDecompileModal";
 import { IdeaToolbar } from "./components/IdeaToolbar";
 import { MavenGradlePanel } from "./components/MavenGradlePanel";
 import { McpPanel } from "./components/McpPanel";
@@ -92,11 +86,50 @@ import {
 import { PyCharmToolbar } from "./components/PyCharmToolbar";
 import { PythonEnvPanel } from "./components/PythonEnvPanel";
 import { QuickOpenModal } from "./components/QuickOpenModal";
-import { RuntimeMapModal } from "./components/RuntimeMapModal";
 import { SearchPanel } from "./components/SearchPanel";
-import { SettingsView } from "./components/SettingsView";
 import { StatusBar } from "./components/StatusBar";
 import { TerminalPanel } from "./components/TerminalPanel";
+
+const ArchitectureCanvasModal = lazy(() =>
+  import("./components/ArchitectureCanvasModal").then((m) => ({
+    default: m.ArchitectureCanvasModal,
+  }))
+);
+const ApiPresetsModal = lazy(() =>
+  import("./components/ApiPresetsModal").then((m) => ({
+    default: m.ApiPresetsModal,
+  }))
+);
+const AlternativesModal = lazy(() =>
+  import("./components/AlternativesModal").then((m) => ({
+    default: m.AlternativesModal,
+  }))
+);
+const RuntimeMapModal = lazy(() =>
+  import("./components/RuntimeMapModal").then((m) => ({
+    default: m.RuntimeMapModal,
+  }))
+);
+const JarDecompileModal = lazy(() =>
+  import("./components/JarDecompileModal").then((m) => ({
+    default: m.JarDecompileModal,
+  }))
+);
+const BuiltInBrowser = lazy(() =>
+  import("./components/BuiltInBrowser").then((m) => ({
+    default: m.BuiltInBrowser,
+  }))
+);
+const GuidesView = lazy(() =>
+  import("./components/GuidesView").then((m) => ({
+    default: m.GuidesView,
+  }))
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  }))
+);
 import {
   applyCustomCssToDocument,
   applyThemeToDocument,
@@ -693,8 +726,9 @@ export function App() {
     if (!sidebarOpen || sidebarView !== "git") return;
     void refreshGit();
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void refreshGit();
-    }, 2500);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [sidebarOpen, sidebarView, refreshGit]);
 
@@ -1840,12 +1874,20 @@ export function App() {
   ]);
 
   useEffect(() => {
-    if (isMobileLayout || isAndroidNative || !isTauriRuntime()) return;
+    if (
+      isMobileLayout ||
+      isAndroidNative ||
+      !isTauriRuntime() ||
+      settings.discordRpc?.enabled === false
+    ) {
+      return;
+    }
     const t = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void discordRpcApi.status().then(setDiscordStatus).catch(() => {});
-    }, 5000);
+    }, 6000);
     return () => window.clearInterval(t);
-  }, [isMobileLayout, isAndroidNative]);
+  }, [isMobileLayout, isAndroidNative, settings.discordRpc?.enabled]);
 
   const getCollabRelPath = useCallback(
     (tab: EditorTab) => {
@@ -3347,9 +3389,74 @@ export function App() {
     !isAndroidNative &&
     (settings.pcLayoutStyle ?? "macos-dock") === "macos-dock";
 
+  const isPerfLite = useMemo(() => {
+    const pref = settings.performanceMode ?? "auto";
+    if (pref === "lite") return true;
+    if (pref === "balanced") return false;
+    if (isWebClient) return true;
+    const cores =
+      typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 8 : 8;
+    const mem =
+      typeof navigator !== "undefined"
+        ? (navigator as { deviceMemory?: number }).deviceMemory || 8
+        : 8;
+    return cores <= 2 || mem <= 2;
+  }, [settings.performanceMode, isWebClient]);
+
+  const resolvedWindowTitle = useMemo(() => {
+    const rawTpl = settings.windowTitle?.trim() || "Velox IDE";
+    const folder = workspacePath
+      ? workspacePath.split("/").filter(Boolean).pop() || workspacePath
+      : "";
+    const file = activeTab?.title ?? "";
+    const modeLabel =
+      settings.ideMode === "idea"
+        ? "IDEA Java"
+        : settings.ideMode === "pycharm"
+        ? "PyCharm"
+        : settings.ideMode === "android"
+        ? "Android Studio"
+        : "Standard";
+    const verLabel = currentVersion ? `v${currentVersion}` : "";
+    const out = rawTpl
+      .replace(/\{folder\}/gi, folder)
+      .replace(/\{file\}/gi, file)
+      .replace(/\{mode\}/gi, modeLabel)
+      .replace(/\{version\}/gi, verLabel)
+      .replace(/\s+[·\-—]\s+(?=[·\-—]|$)/g, " ")
+      .replace(/^\s*[·\-—]\s*|\s*[·\-—]\s*$/g, "")
+      .trim();
+    return out || "Velox IDE";
+  }, [
+    settings.windowTitle,
+    settings.ideMode,
+    workspacePath,
+    activeTab?.title,
+    currentVersion,
+  ]);
+
+  useEffect(() => {
+    document.title = resolvedWindowTitle;
+    if (isTauriRuntime() && !isAndroidNative) {
+      void getCurrentWindow().setTitle(resolvedWindowTitle).catch(() => {});
+    }
+  }, [resolvedWindowTitle, isAndroidNative]);
+
+  const handleToggleStatusBarItem = useCallback(
+    (itemId: string) => {
+      const current = settings.statusBarHiddenIds ?? [];
+      const next = current.includes(itemId)
+        ? current.filter((x) => x !== itemId)
+        : [...current, itemId];
+      updateSettings({ ...settings, statusBarHiddenIds: next });
+    },
+    [settings, updateSettings]
+  );
+
   const activityBarEl = settings.showActivityBar ? (
     <ActivityBar
       variant={isMacDockLayout ? "dock" : "sidebar"}
+      perfLite={isPerfLite}
       activeView={sidebarView}
       sidebarOpen={sidebarOpen}
       terminalOpen={bottomPanelOpen}
@@ -4103,8 +4210,8 @@ export function App() {
   return (
     <div
       className={`ide-shell ${isMacDockLayout ? "macos-layout" : ""} ${
-        hasWallpaper ? "has-wallpaper" : ""
-      } ${
+        isPerfLite ? "perf-lite" : ""
+      } ${hasWallpaper ? "has-wallpaper" : ""} ${
         settings.ideMode === "idea"
           ? "idea-mode"
           : settings.ideMode === "pycharm"
@@ -4336,6 +4443,12 @@ export function App() {
       {isMacDockLayout && settings.showStatusBar && (
         <StatusBar
           position="top"
+          brandText={settings.statusBarBrandText}
+          hiddenIds={settings.statusBarHiddenIds ?? []}
+          onToggleHiddenId={handleToggleStatusBarItem}
+          onResetHiddenIds={() =>
+            updateSettings({ ...settings, statusBarHiddenIds: [] })
+          }
           ideMode={settings.ideMode}
           language={settings.language}
           workspacePath={workspacePath}
@@ -4822,7 +4935,10 @@ export function App() {
                   </button>
                 </div>
                 <div className="macos-editor-windowtitle">
-                  {workspacePath
+                  {settings.windowTitle &&
+                  settings.windowTitle.trim() !== "Velox IDE"
+                    ? resolvedWindowTitle
+                    : workspacePath
                     ? workspacePath.split("/").pop() || "Velox Studio"
                     : "Velox Studio"}
                 </div>
@@ -5384,6 +5500,7 @@ export function App() {
                 </div>
                 )
               ) : activeTab.kind === "settings" ? (
+                <Suspense fallback={null}>
                 <SettingsView
                   settings={settings}
                   workspacePath={workspacePath}
@@ -5430,7 +5547,9 @@ export function App() {
                   }}
                   onNotify={notify}
                 />
+                </Suspense>
               ) : activeTab.kind === "guides" ? (
+                <Suspense fallback={null}>
                 <GuidesView
                   onOpenSettings={openSettingsTab}
                   onOpenAi={() => {
@@ -5452,12 +5571,15 @@ export function App() {
                   }}
                   onOpenFolder={() => void handleOpenFolder()}
                 />
+                </Suspense>
               ) : activeTab.kind === "browser" ? (
+                <Suspense fallback={null}>
                 <BuiltInBrowser
                   initialUrl={activeTab.browserUrl}
                   initialHtmlSnapshot={browserSnapshotHtml}
                   language={settings.language}
                 />
+                </Suspense>
               ) : activeTab.kind === "diff" ? (
                 <DiffViewer
                   filePath={activeTab.path}
@@ -5798,6 +5920,12 @@ export function App() {
       {!isMacDockLayout && !isMobileLayout && settings.showStatusBar && (
         <StatusBar
           position="bottom"
+          brandText={settings.statusBarBrandText}
+          hiddenIds={settings.statusBarHiddenIds ?? []}
+          onToggleHiddenId={handleToggleStatusBarItem}
+          onResetHiddenIds={() =>
+            updateSettings({ ...settings, statusBarHiddenIds: [] })
+          }
           ideMode={settings.ideMode}
           language={settings.language}
           workspacePath={workspacePath}
@@ -6022,24 +6150,26 @@ export function App() {
         language={settings.language}
       />
 
-      {jarDecompileSupported && !isAndroidNative && (
-        <JarDecompileModal
-          open={jarDecompileOpen}
-          workspacePath={workspacePath}
-          initialJarPath={jarDecompilePath}
-          javaHomeOverride={settings.javaHome}
-          language={settings.language}
-          onClose={() => setJarDecompileOpen(false)}
-          onCompleted={(res) => {
-            handleWorkspaceChanged();
-            notify(
-              settings.language === "ru"
-                ? `Декомпилировано ${res.decompiledFiles} .java файлов в ${res.outputDir}`
-                : `Decompiled ${res.decompiledFiles} .java files into ${res.outputDir}`
-            );
-          }}
-          onOpenFile={(p) => void openFileTab(p)}
-        />
+      {jarDecompileSupported && !isAndroidNative && jarDecompileOpen && (
+        <Suspense fallback={null}>
+          <JarDecompileModal
+            open={jarDecompileOpen}
+            workspacePath={workspacePath}
+            initialJarPath={jarDecompilePath}
+            javaHomeOverride={settings.javaHome}
+            language={settings.language}
+            onClose={() => setJarDecompileOpen(false)}
+            onCompleted={(res) => {
+              handleWorkspaceChanged();
+              notify(
+                settings.language === "ru"
+                  ? `Декомпилировано ${res.decompiledFiles} .java файлов в ${res.outputDir}`
+                  : `Decompiled ${res.decompiledFiles} .java files into ${res.outputDir}`
+              );
+            }}
+            onOpenFile={(p) => void openFileTab(p)}
+          />
+        </Suspense>
       )}
 
       <ContextMenu
@@ -6134,58 +6264,66 @@ export function App() {
       />
 
       {!isMobileLayout && !isAndroidNative && (
-        <>
-          <ArchitectureCanvasModal
-            open={archCanvasOpen}
-            workspacePath={workspacePath}
-            language={settings.language}
-            onClose={() => setArchCanvasOpen(false)}
-            onOpenFile={(p) => void openFileTab(p)}
-            onNotify={notify}
-          />
-          <ApiPresetsModal
-            open={apiPresetsOpen}
-            targetDir={apiPresetsTargetDir}
-            workspacePath={workspacePath}
-            language={settings.language}
-            onClose={() => setApiPresetsOpen(false)}
-            onCreatedFiles={(primaryPath) => {
-              handleWorkspaceChanged();
-              if (primaryPath) void openFileTab(primaryPath);
-            }}
-            onNotify={notify}
-          />
-          <AlternativesModal
-            open={alternativesOpen}
-            workspacePath={workspacePath}
-            activeTab={activeTab}
-            settings={settings}
-            onClose={() => setAlternativesOpen(false)}
-            onApplyToActiveFile={(nextCode) => {
-              if (!activeTab || activeTab.kind !== "file") return;
-              setTabs((prev) =>
-                prev.map((t) =>
-                  t.id === activeTab.id
-                    ? { ...t, content: nextCode, dirty: nextCode !== t.savedContent }
-                    : t
-                )
-              );
-            }}
-            onOpenNewFile={(p) => {
-              handleWorkspaceChanged();
-              void openFileTab(p);
-            }}
-            onNotify={notify}
-          />
-          <RuntimeMapModal
-            open={runtimeMapOpen}
-            workspacePath={workspacePath}
-            language={settings.language}
-            onClose={() => setRuntimeMapOpen(false)}
-            onOpenFile={(p) => void openFileTab(p)}
-            onNotify={notify}
-          />
-        </>
+        <Suspense fallback={null}>
+          {archCanvasOpen && (
+            <ArchitectureCanvasModal
+              open={archCanvasOpen}
+              workspacePath={workspacePath}
+              language={settings.language}
+              onClose={() => setArchCanvasOpen(false)}
+              onOpenFile={(p) => void openFileTab(p)}
+              onNotify={notify}
+            />
+          )}
+          {apiPresetsOpen && (
+            <ApiPresetsModal
+              open={apiPresetsOpen}
+              targetDir={apiPresetsTargetDir}
+              workspacePath={workspacePath}
+              language={settings.language}
+              onClose={() => setApiPresetsOpen(false)}
+              onCreatedFiles={(primaryPath) => {
+                handleWorkspaceChanged();
+                if (primaryPath) void openFileTab(primaryPath);
+              }}
+              onNotify={notify}
+            />
+          )}
+          {alternativesOpen && (
+            <AlternativesModal
+              open={alternativesOpen}
+              workspacePath={workspacePath}
+              activeTab={activeTab}
+              settings={settings}
+              onClose={() => setAlternativesOpen(false)}
+              onApplyToActiveFile={(nextCode) => {
+                if (!activeTab || activeTab.kind !== "file") return;
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.id === activeTab.id
+                      ? { ...t, content: nextCode, dirty: nextCode !== t.savedContent }
+                      : t
+                  )
+                );
+              }}
+              onOpenNewFile={(p) => {
+                handleWorkspaceChanged();
+                void openFileTab(p);
+              }}
+              onNotify={notify}
+            />
+          )}
+          {runtimeMapOpen && (
+            <RuntimeMapModal
+              open={runtimeMapOpen}
+              workspacePath={workspacePath}
+              language={settings.language}
+              onClose={() => setRuntimeMapOpen(false)}
+              onOpenFile={(p) => void openFileTab(p)}
+              onNotify={notify}
+            />
+          )}
+        </Suspense>
       )}
 
       {externalDragHover && (

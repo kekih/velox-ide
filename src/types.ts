@@ -477,11 +477,15 @@ export interface VeloxSettings {
   customCss: string;
   pcLayoutStyle?: "macos-dock" | "classic";
   mobileLayoutMode?: "auto" | "phone" | "tablet";
+  windowTitle?: string;
+  statusBarBrandText?: string;
+  performanceMode?: "auto" | "balanced" | "lite";
 
   sidebarPosition: SidebarPosition;
   showActivityBar: boolean;
   activityBarHiddenIds?: string[];
   showStatusBar: boolean;
+  statusBarHiddenIds?: string[];
   showBreadcrumbs: boolean;
   showTabCloseButtons: boolean;
 

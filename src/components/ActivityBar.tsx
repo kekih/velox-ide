@@ -27,6 +27,7 @@ import { getStrings } from "../utils/i18n";
 
 interface ActivityBarProps {
   variant?: "sidebar" | "dock";
+  perfLite?: boolean;
   activeView: SidebarView;
   sidebarOpen: boolean;
   terminalOpen: boolean;
@@ -74,6 +75,7 @@ interface DockItemSpec {
 
 export function ActivityBar({
   variant = "sidebar",
+  perfLite = false,
   activeView,
   sidebarOpen,
   terminalOpen,
@@ -107,9 +109,9 @@ export function ActivityBar({
   const barRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const dockItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const dockCentersRef = useRef<number[]>([]);
   const rafRef = useRef<number | null>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [dockPointerX, setDockPointerX] = useState<number | null>(null);
   const [popPos, setPopPos] = useState<{ left: number; top?: number; bottom?: number }>({
     left: 54,
     top: 80,
@@ -122,6 +124,42 @@ export function ActivityBar({
       }
     };
   }, []);
+
+  const measureDockCenters = () => {
+    dockCentersRef.current = dockItemRefs.current.map((el) => {
+      if (!el) return -1;
+      const r = el.getBoundingClientRect();
+      return r.left + r.width / 2;
+    });
+  };
+
+  const applyDockWave = (pointerX: number | null) => {
+    const items = dockItemRefs.current;
+    const centers = dockCentersRef.current;
+    for (let i = 0; i < items.length; i += 1) {
+      const el = items[i];
+      if (!el) continue;
+      if (pointerX === null || perfLite) {
+        el.style.transform = "";
+        el.style.marginInline = "";
+        continue;
+      }
+      const center = centers[i];
+      if (center == null || center < 0) continue;
+      const dist = Math.abs(pointerX - center);
+      if (dist > 165) {
+        el.style.transform = "translateY(0px) scale(1)";
+        el.style.marginInline = "0px";
+        continue;
+      }
+      const influence = Math.exp(-(dist * dist) / (2 * 58 * 58));
+      const scale = 1 + 0.42 * influence;
+      const lift = -12 * influence;
+      const spread = 7 * influence;
+      el.style.transform = `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})`;
+      el.style.marginInline = `${spread.toFixed(2)}px`;
+    }
+  };
 
   const isVisible = (id: string) => !hiddenIds.includes(id);
 
@@ -492,11 +530,18 @@ export function ActivityBar({
           ref={barRef}
           className="activity-bar macos-dock"
           aria-label="Dock"
+          onMouseEnter={() => {
+            if (!perfLite) measureDockCenters();
+          }}
           onMouseMove={(e) => {
+            if (perfLite) return;
+            if (dockCentersRef.current.length !== dockItems.length) {
+              measureDockCenters();
+            }
             const nextX = e.clientX;
             if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
             rafRef.current = requestAnimationFrame(() => {
-              setDockPointerX(nextX);
+              applyDockWave(nextX);
             });
           }}
           onMouseLeave={() => {
@@ -504,7 +549,7 @@ export function ActivityBar({
               cancelAnimationFrame(rafRef.current);
               rafRef.current = null;
             }
-            setDockPointerX(null);
+            applyDockWave(null);
           }}
           onContextMenu={(e) => {
             if (!onToggleHiddenId) return;
@@ -517,27 +562,6 @@ export function ActivityBar({
             const prev = idx > 0 ? dockItems[idx - 1] : null;
             const showDivider = Boolean(prev && prev.group !== item.group);
 
-            let scale = 1;
-            let lift = 0;
-            let spread = 0;
-            if (dockPointerX !== null) {
-              const btnEl = dockItemRefs.current[idx];
-              if (btnEl) {
-                const r = btnEl.getBoundingClientRect();
-                const center = r.left + r.width / 2;
-                const dist = Math.abs(dockPointerX - center);
-                const influence = Math.exp(-(dist * dist) / (2 * 58 * 58));
-                scale = 1 + 0.42 * influence;
-                lift = -12 * influence;
-                spread = 7 * influence;
-              }
-            }
-
-            const liftStyle: React.CSSProperties = {
-              transform: `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})`,
-              marginInline: `${spread.toFixed(2)}px`,
-            };
-
             return (
               <div key={item.id} className="macos-dock-slot">
                 {showDivider && <span className="macos-dock-divider" aria-hidden="true" />}
@@ -548,7 +572,6 @@ export function ActivityBar({
                   type="button"
                   data-dock-id={item.id}
                   className={`macos-dock-item ${item.active ? "active" : ""}`}
-                  style={liftStyle}
                   onClick={item.onClick}
                   aria-label={item.label}
                 >

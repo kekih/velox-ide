@@ -4,6 +4,30 @@ All notable changes to **Velox IDE** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.8] - 2027-01-01
+
+### 🇷🇺 Русский (ПК, macOS Top Bar и VPS Server)
+- **Своё название окна и бренда ([App.tsx](src/App.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [StatusBar.tsx](src/components/StatusBar.tsx), [types.ts](src/types.ts)):**
+  - В разделе `Настройки → Язык, режим и панели` добавлены поля **«Название окна IDE»** (меняет системный заголовок окна и `<title>` вкладки браузера на VPS; поддерживает `{folder}`, `{file}`, `{mode}`, `{version}`) и **«Название бренда в верхней панели»** (`VELOX` и др.).
+- **Полная настройка элементов верхней/нижней панели + исправление наложения ([StatusBar.tsx](src/components/StatusBar.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [styles.css](src/styles.css)):**
+  - Каждый элемент верхней/нижней панели можно включать и выключать (в Настройках или по ПКМ прямо по панели): бренд, режим IDE, имя папки, ветка Git, счётчик ошибок, **поиск Spotlight (`Ctrl+P`)**, **дата и время**, счётчики расширений (`0 слов`), курсор `Ln/Col`, `Spaces`, язык, `UTF-8`, `Discord`, `Collab`, `Браузер`, `Терминал`, `Гайды`, `RU/EN`, версия и шестерёнка настроек.
+  - Исправлен баг наложения центрального поиска Spotlight на счётчик ошибок/предупреждений при большом количестве индикаторов справа.
+- **Турбо-оптимизация под слабые ПК и VPS-серверы ([vite.config.ts](vite.config.ts), [Cargo.toml](src-tauri/Cargo.toml), [build.rs](src-tauri/build.rs), [velox_server.rs](src-tauri/src/bin/velox_server.rs), [web_server.rs](src-tauri/src/web_server.rs), [ActivityBar.tsx](src/components/ActivityBar.tsx), [styles.css](src/styles.css)):**
+  - **VPS / Browser (`velox-ide-server`):** статические ассеты (`.js`, `.css`, `.html`, `.svg`, `.json`) предварительно сжимаются `gzip` прямо на этапе компиляции (`build.rs`) и отдаются с `Content-Encoding: gzip`, долгосрочным кешированием `Cache-Control: immutable` для `/assets/*` и объединённым TCP-пакетом.
+  - **Слабые ПК и сборка фронтенда:** ленивая загрузка (`React.lazy`) тяжёлых разделов и модалок (Настройки, Гайды, Браузер, Canvas/Runtime/JAR-декомпиляция), разбиение бандла на кешируемые vendor-чанки (`codemirror`, `xterm`, `lucide-react`), нулевые React-ререндеры при анимации дока (прямые `rAF` DOM-трансформы и кешированные координаты), замедление фоновых таймеров при неактивной вкладке.
+  - Новый режим **«Производительность графики (Слабые ПК / VPS)»** (`Auto` / `Lite` / `Balanced`), отключающий `backdrop-filter blur`, тени и лишние анимации.
+  - **Rust Release профиль (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`):** более быстрый и компактный бинарник на ПК и VPS.
+
+### 🇺🇸 English (Desktop PC, macOS Top Bar & VPS Server)
+- **Custom Window Title & Top Bar Brand Label ([App.tsx](src/App.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [StatusBar.tsx](src/components/StatusBar.tsx)):**
+  - Added configurable **IDE Window Title** (with `{folder}`, `{file}`, `{mode}`, `{version}` placeholders for native desktop and browser tab title) and **Top/Status Bar Brand Label**.
+- **Per-Item Top/Status Bar Customization & Overlap Fix ([StatusBar.tsx](src/components/StatusBar.tsx), [SettingsView.tsx](src/components/SettingsView.tsx), [styles.css](src/styles.css)):**
+  - Toggle any bar widget individually (in Settings or via right-click directly on the bar): Spotlight search pill, Date & Clock, brand, mode, workspace, Git, problems, extension counters, cursor/spaces/encoding, Discord, Collab, Browser, Terminal, Guides, language, version, settings.
+  - Fixed center Spotlight pill overlapping the left problems counter on crowded top bars.
+- **Performance Overhaul for Low-End PCs & VPS Servers ([vite.config.ts](vite.config.ts), [Cargo.toml](src-tauri/Cargo.toml), [build.rs](src-tauri/build.rs), [velox_server.rs](src-tauri/src/bin/velox_server.rs), [ActivityBar.tsx](src/components/ActivityBar.tsx)):**
+  - Compile-time pre-gzipped embedded assets + `Cache-Control: immutable` for hashed assets + single-packet responses in `velox-ide-server`.
+  - Code-split Vite vendor chunks, `React.lazy` panels/modals, zero-re-render `rAF` dock wave physics, hidden-tab timer throttling, `Lite` graphics performance mode, and LTO-stripped Rust release builds.
+
 ## [0.8.7] - 2027-01-01
 
 ### 🇷🇺 Русский (Только ПК — тема macOS Sequoia Studio)

@@ -14,17 +14,54 @@ import {
   Globe,
   Layers,
   LogOut,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Smartphone,
   Terminal,
   Users,
+  X,
 } from "lucide-react";
 import type { DiscordRpcStatus, ExtensionStatusItem, IdeMode, UiLanguage } from "../types";
 import { getStrings } from "../utils/i18n";
 
+export interface StatusBarItemCatalogEntry {
+  id: string;
+  labelRu: string;
+  labelEn: string;
+  topOnly?: boolean;
+}
+
+export const STATUS_BAR_ITEM_CATALOG: StatusBarItemCatalogEntry[] = [
+  { id: "brand", labelRu: "Логотип / Название бренда", labelEn: "Brand Emblem & Name" },
+  { id: "mode", labelRu: "Переключатель режима IDE", labelEn: "IDE Mode Selector" },
+  { id: "workspace", labelRu: "Имя папки проекта", labelEn: "Workspace Folder Name" },
+  { id: "git", labelRu: "Ветка Git", labelEn: "Git Branch" },
+  { id: "problems", labelRu: "Ошибки и предупреждения", labelEn: "Errors & Warnings" },
+  { id: "spotlight", labelRu: "Поиск Spotlight (Ctrl+P)", labelEn: "Spotlight Search (Ctrl+P)", topOnly: true },
+  { id: "extensions", labelRu: "Счётчики расширений (слова и т.д.)", labelEn: "Extension Counters (Words, etc.)" },
+  { id: "cursor", labelRu: "Позиция курсора (Ln, Col)", labelEn: "Cursor Position (Ln, Col)" },
+  { id: "indent", labelRu: "Отступы (Spaces)", labelEn: "Indentation (Spaces)" },
+  { id: "languageLabel", labelRu: "Язык файла (Plain Text / TS)", labelEn: "File Language Mode" },
+  { id: "encoding", labelRu: "Кодировка (UTF-8)", labelEn: "File Encoding (UTF-8)" },
+  { id: "proxy", labelRu: "Индикатор прокси", labelEn: "Proxy Indicator" },
+  { id: "discord", labelRu: "Discord RPC", labelEn: "Discord RPC" },
+  { id: "collab", labelRu: "Collab", labelEn: "Collab" },
+  { id: "browser", labelRu: "Браузер", labelEn: "Browser" },
+  { id: "terminal", labelRu: "Терминал", labelEn: "Terminal" },
+  { id: "guides", labelRu: "Гайды", labelEn: "Guides" },
+  { id: "lang", labelRu: "Язык интерфейса (RU / EN)", labelEn: "UI Language (RU / EN)" },
+  { id: "version", labelRu: "Версия / Обновления", labelEn: "Version / Updates" },
+  { id: "settings", labelRu: "Кнопка настроек", labelEn: "Settings Gear" },
+  { id: "clock", labelRu: "Дата и время", labelEn: "Date & Clock", topOnly: true },
+];
+
 interface StatusBarProps {
   position?: "top" | "bottom";
+  brandText?: string;
+  hiddenIds?: string[];
+  onToggleHiddenId?: (id: string) => void;
+  onResetHiddenIds?: () => void;
   ideMode: IdeMode;
   language: UiLanguage;
   workspacePath: string | null;
@@ -67,6 +104,10 @@ interface StatusBarProps {
 
 export function StatusBar({
   position = "bottom",
+  brandText = "VELOX",
+  hiddenIds = [],
+  onToggleHiddenId,
+  onResetHiddenIds,
   ideMode,
   language,
   workspacePath,
@@ -103,8 +144,19 @@ export function StatusBar({
   onOpenQuickOpen,
 }: StatusBarProps) {
   const s = getStrings(language);
+  const isRu = language === "ru";
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [popPos, setPopPos] = useState<{ left: number; top?: number; bottom?: number }>({
+    left: 24,
+    top: 38,
+  });
   const modeWrapRef = useRef<HTMLDivElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLElement | null>(null);
+  const isVisible = (id: string) => !hiddenIds.includes(id);
+  const clockShown = position === "top" && isVisible("clock");
+
   const [clockText, setClockText] = useState(() =>
     new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
       weekday: "short",
@@ -116,6 +168,7 @@ export function StatusBar({
   );
 
   useEffect(() => {
+    if (!clockShown) return;
     const updateClock = () => {
       setClockText(
         new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-US", {
@@ -130,7 +183,26 @@ export function StatusBar({
     updateClock();
     const id = window.setInterval(updateClock, 15000);
     return () => window.clearInterval(id);
-  }, [language]);
+  }, [language, clockShown]);
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (popRef.current && !popRef.current.contains(target)) {
+        setCustomizeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCustomizeOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [customizeOpen]);
 
   useEffect(() => {
     if (!modeMenuOpen) return;
@@ -154,20 +226,51 @@ export function StatusBar({
     ? workspacePath.split("/").pop() || workspacePath
     : s.noWorkspace;
 
+  const visibleCatalog = STATUS_BAR_ITEM_CATALOG.filter(
+    (entry) => position === "top" || !entry.topOnly
+  );
+
   return (
-    <footer className={`status-bar ${position === "top" ? "status-bar-top" : ""}`}>
+    <footer
+      ref={barRef}
+      className={`status-bar ${position === "top" ? "status-bar-top" : ""}`}
+      onContextMenu={(e) => {
+        if (!onToggleHiddenId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const left = Math.max(12, Math.min(window.innerWidth - 270, e.clientX - 120));
+        setPopPos(
+          position === "top"
+            ? { left, top: 38 }
+            : { left, bottom: 32 }
+        );
+        setCustomizeOpen((v) => !v);
+      }}
+      title={
+        onToggleHiddenId
+          ? isRu
+            ? "ПКМ: настроить элементы панели"
+            : "Right-click to customize bar items"
+          : undefined
+      }
+    >
       <div className="status-left">
-        {position === "top" && (
-          <span className="macos-menubar-mark" aria-hidden="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M4.5 5.2L12 20.5L19.5 5.2H15.6L12 13.1L8.4 5.2H4.5Z"
-                fill="currentColor"
-              />
-            </svg>
-          </span>
+        {isVisible("brand") && (
+          <>
+            {position === "top" && (
+              <span className="macos-menubar-mark" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M4.5 5.2L12 20.5L19.5 5.2H15.6L12 13.1L8.4 5.2H4.5Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </span>
+            )}
+            <span className="status-brand">{brandText?.trim() || "VELOX"}</span>
+          </>
         )}
-        <span className="status-brand">VELOX</span>
+        {isVisible("mode") && (
         <div className="status-mode-wrap" ref={modeWrapRef}>
           <button
             className={`status-mode-pill ${
@@ -278,32 +381,37 @@ export function StatusBar({
             </div>
           )}
         </div>
-        <span className="status-item muted" title={workspacePath ?? ""}>
-          {folderName}
-        </span>
-        {isGitRepo && (
+        )}
+        {isVisible("workspace") && (
+          <span className="status-item muted status-workspace-name" title={workspacePath ?? ""}>
+            {folderName}
+          </span>
+        )}
+        {isVisible("git") && isGitRepo && (
           <button className="status-item clickable" onClick={onOpenGit}>
             <GitBranch size={12} />
             <span>{branch || "HEAD"}</span>
           </button>
         )}
-        <button
-          className="status-item clickable"
-          onClick={onOpenProblems}
-          title="Open Problems Panel"
-        >
-          <AlertCircle size={12} color={errorCount > 0 ? "var(--red)" : undefined} />
-          <span>{errorCount}</span>
-          <AlertTriangle
-            size={12}
-            color={warningCount > 0 ? "var(--yellow)" : undefined}
-          />
-          <span>{warningCount}</span>
-        </button>
+        {isVisible("problems") && (
+          <button
+            className="status-item clickable"
+            onClick={onOpenProblems}
+            title="Open Problems Panel"
+          >
+            <AlertCircle size={12} color={errorCount > 0 ? "var(--red)" : undefined} />
+            <span>{errorCount}</span>
+            <AlertTriangle
+              size={12}
+              color={warningCount > 0 ? "var(--yellow)" : undefined}
+            />
+            <span>{warningCount}</span>
+          </button>
+        )}
         {statusMessage && <span className="status-toast">{statusMessage}</span>}
       </div>
 
-      {position === "top" && onOpenQuickOpen && (
+      {position === "top" && onOpenQuickOpen && isVisible("spotlight") && (
         <div className="status-center">
           <button
             type="button"
@@ -322,28 +430,37 @@ export function StatusBar({
       )}
 
       <div className="status-right">
-        {extensionStatusItems.map((extItem) => (
-          <button
-            key={extItem.id}
-            type="button"
-            className="status-item clickable"
-            title={extItem.tooltip || extItem.text}
-            onClick={() => {
-              if (extItem.commandId) {
-                onRunExtensionCommand?.(extItem.commandId);
-              }
-            }}
-          >
-            <span>{extItem.text}</span>
-          </button>
-        ))}
-        <span className="status-item">
-          Ln {cursorLine}, Col {cursorCol}
-        </span>
-        <span className="status-item">Spaces: {tabSize}</span>
-        <span className="status-item">{languageLabel}</span>
-        <span className="status-item">UTF-8</span>
-        {proxyEnabled && (
+        {isVisible("extensions") &&
+          extensionStatusItems.map((extItem) => (
+            <button
+              key={extItem.id}
+              type="button"
+              className="status-item clickable"
+              title={extItem.tooltip || extItem.text}
+              onClick={() => {
+                if (extItem.commandId) {
+                  onRunExtensionCommand?.(extItem.commandId);
+                }
+              }}
+            >
+              <span>{extItem.text}</span>
+            </button>
+          ))}
+        {isVisible("cursor") && (
+          <span className="status-item">
+            Ln {cursorLine}, Col {cursorCol}
+          </span>
+        )}
+        {isVisible("indent") && (
+          <span className="status-item status-hide-narrow">Spaces: {tabSize}</span>
+        )}
+        {isVisible("languageLabel") && (
+          <span className="status-item status-hide-narrow">{languageLabel}</span>
+        )}
+        {isVisible("encoding") && (
+          <span className="status-item status-hide-narrow">UTF-8</span>
+        )}
+        {isVisible("proxy") && proxyEnabled && (
           <button
             className="status-item clickable"
             onClick={onOpenSettings}
@@ -354,7 +471,7 @@ export function StatusBar({
             <span>Proxy</span>
           </button>
         )}
-        {webSessionInfo && (
+        {isVisible("webSession") && webSessionInfo && (
           <button
             className="status-item clickable"
             onClick={onLogoutWeb}
@@ -372,7 +489,7 @@ export function StatusBar({
             <LogOut size={11} />
           </button>
         )}
-        {discordStatus?.supported && onOpenDiscordSettings && (discordStatus.connected || discordStatus.needsClientId) && (
+        {isVisible("discord") && discordStatus?.supported && onOpenDiscordSettings && (discordStatus.connected || discordStatus.needsClientId) && (
           <button
             className="status-item clickable"
             onClick={onOpenDiscordSettings}
@@ -393,7 +510,7 @@ export function StatusBar({
             </span>
           </button>
         )}
-        {onOpenCollab && (
+        {isVisible("collab") && onOpenCollab && (
           <button
             className="status-item clickable"
             onClick={onOpenCollab}
@@ -404,7 +521,7 @@ export function StatusBar({
             <span>{collabActive ? `Collab (${collabCount ?? 1})` : "Collab"}</span>
           </button>
         )}
-        {onOpenBrowser && (
+        {isVisible("browser") && onOpenBrowser && (
           <button
             className="status-item clickable"
             onClick={onOpenBrowser}
@@ -414,58 +531,125 @@ export function StatusBar({
             <span>{language === "ru" ? "Браузер" : "Browser"}</span>
           </button>
         )}
-        <button
-          className="status-item clickable"
-          onClick={onToggleTerminal}
-          title={s.terminalTooltip}
-        >
-          <Terminal size={12} />
-          <span>{s.terminalBtn}</span>
-        </button>
-        <button
-          className="status-item clickable"
-          onClick={onOpenGuides}
-          title={s.guidesTooltip}
-        >
-          <BookOpen size={12} />
-          <span>{s.guidesBtn}</span>
-        </button>
-        <button
-          className="status-item clickable"
-          onClick={onToggleLanguage}
-          title={s.languageSwitchTooltip}
-        >
-          <span>{s.langCode}</span>
-        </button>
-        <button
-          className={`status-item clickable ${updateAvailableVersion ? "status-update-pill" : ""}`}
-          onClick={onInstallOrCheckUpdate}
-          title={
-            updateAvailableVersion
-              ? `${s.updateBtn} v${updateAvailableVersion}`
-              : `Velox IDE v${currentVersion}`
-          }
-        >
-          <Download size={12} />
-          <span>
-            {updateAvailableVersion
-              ? `${s.updateBtn} v${updateAvailableVersion}`
-              : `v${currentVersion}`}
-          </span>
-        </button>
-        <button
-          className="status-item clickable"
-          onClick={onOpenSettings}
-          title={s.settingsTooltip}
-        >
-          <Settings size={12} />
-        </button>
-        {position === "top" && (
+        {isVisible("terminal") && (
+          <button
+            className="status-item clickable"
+            onClick={onToggleTerminal}
+            title={s.terminalTooltip}
+          >
+            <Terminal size={12} />
+            <span>{s.terminalBtn}</span>
+          </button>
+        )}
+        {isVisible("guides") && (
+          <button
+            className="status-item clickable"
+            onClick={onOpenGuides}
+            title={s.guidesTooltip}
+          >
+            <BookOpen size={12} />
+            <span>{s.guidesBtn}</span>
+          </button>
+        )}
+        {isVisible("lang") && (
+          <button
+            className="status-item clickable"
+            onClick={onToggleLanguage}
+            title={s.languageSwitchTooltip}
+          >
+            <span>{s.langCode}</span>
+          </button>
+        )}
+        {isVisible("version") && (
+          <button
+            className={`status-item clickable ${updateAvailableVersion ? "status-update-pill" : ""}`}
+            onClick={onInstallOrCheckUpdate}
+            title={
+              updateAvailableVersion
+                ? `${s.updateBtn} v${updateAvailableVersion}`
+                : `Velox IDE v${currentVersion}`
+            }
+          >
+            <Download size={12} />
+            <span>
+              {updateAvailableVersion
+                ? `${s.updateBtn} v${updateAvailableVersion}`
+                : `v${currentVersion}`}
+            </span>
+          </button>
+        )}
+        {isVisible("settings") && (
+          <button
+            className="status-item clickable"
+            onClick={onOpenSettings}
+            title={s.settingsTooltip}
+          >
+            <Settings size={12} />
+          </button>
+        )}
+        {clockShown && (
           <span className="macos-menubar-clock" aria-label="System Clock">
             {clockText}
           </span>
         )}
       </div>
+
+      {customizeOpen && onToggleHiddenId && (
+        <div
+          ref={popRef}
+          className="activity-customize-popover"
+          style={{
+            left: `${popPos.left}px`,
+            ...(popPos.bottom !== undefined
+              ? { bottom: `${popPos.bottom}px`, top: "auto" }
+              : { top: `${popPos.top ?? 38}px` }),
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="activity-customize-head">
+            <strong>
+              {position === "top"
+                ? isRu
+                  ? "Элементы верхней панели"
+                  : "Menu Bar Items"
+                : isRu
+                ? "Элементы строки статуса"
+                : "Status Bar Items"}
+            </strong>
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              {onResetHiddenIds && hiddenIds.length > 0 && (
+                <button
+                  type="button"
+                  className="icon-mini-btn"
+                  title={isRu ? "Показать все" : "Show All"}
+                  onClick={onResetHiddenIds}
+                >
+                  <RotateCcw size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-mini-btn"
+                onClick={() => setCustomizeOpen(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+          <div className="activity-customize-list">
+            {visibleCatalog.map((item) => (
+              <label key={item.id} className="activity-customize-row">
+                <input
+                  type="checkbox"
+                  checked={isVisible(item.id)}
+                  onChange={() => onToggleHiddenId(item.id)}
+                />
+                <span>{isRu ? item.labelRu : item.labelEn}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
     </footer>
   );
 }

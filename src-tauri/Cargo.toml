@@ -1,6 +1,6 @@
 [package]
 name = "velox-ide"
-version = "0.8.7"
+version = "0.8.8"
 description = "Fast, AI-ready IDE built with Tauri, Rust, and CodeMirror 6"
 authors = ["arkonsadter"]
 edition = "2021"
@@ -27,6 +27,13 @@ required-features = ["server"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
+flate2 = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [dependencies]
 tauri = { version = "2", features = [], optional = true }
