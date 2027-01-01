@@ -2,6 +2,15 @@
 
 Fast, customizable desktop IDE built with **Tauri v2**, **Rust**, **React**, **CodeMirror 6**, and **xterm.js**.
 
+# License
+Velox IDE is proprietary software. You may download, run, and use the original, unmodified IDE for personal or commercial work.
+
+You may redistribute unchanged official binary builds free of charge if you include the license and preserve copyright notices. You may not sell Velox IDE, charge for downloads or access, include it in paid bundles, modify or redistribute modified builds, or reuse its source code in other projects without prior written permission.
+
+Using Velox IDE as a tool to earn money is allowed; selling the IDE itself or paid access to it is not.
+
+See LICENSE for the full terms. Third-party components remain subject to their own licenses.
+
 ## Implemented Features
 
 ### v0.2.0 — Smart Code (LSP) & Full Customization
