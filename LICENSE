@@ -1,0 +1,73 @@
+PROPRIETARY SOFTWARE LICENSE
+ALL RIGHTS RESERVED
+
+Copyright (c) 2027 Kekih
+
+This is a proprietary software license, not an open-source license.
+
+1. DEFINITIONS
+
+"Velox IDE" means the software in this repository that is authored and owned by the copyright holder, excluding third-party components that are subject to their own licenses.
+
+"Copyright Holder" means Kekih.
+
+2. PERMITTED USE
+
+Subject to this license, the Copyright Holder grants you a limited, non-exclusive, non-transferable, revocable permission to:
+
+- Download, install, run, and use the original, unmodified Velox IDE.
+- Configure Velox IDE through its intended settings and supported extension mechanisms.
+- Use Velox IDE for personal purposes.
+- Use Velox IDE as a tool in commercial work, including to develop software or provide services and earn income.
+
+Commercial use of Velox IDE as a tool is permitted. This does NOT give you the right to sell Velox IDE itself, charge others for access to it, or commercially redistribute it.
+
+3. FREE REDISTRIBUTION OF OFFICIAL BUILDS
+
+You may redistribute unchanged binary copies of official Velox IDE builds free of charge, provided that you:
+
+- Do not charge a fee or request any payment or other consideration for the copy, download, or access.
+- Include this license and preserve all copyright and proprietary notices.
+- Do not modify the Velox IDE binaries or misrepresent the build as your own work.
+
+This permission does not allow you to distribute modified builds.
+
+4. PROHIBITED ACTIVITIES
+
+Unless you have prior written permission from the Copyright Holder, you may NOT:
+
+- Sell Velox IDE or any copy, build, or package containing it.
+- Charge for downloading, accessing, obtaining, or using Velox IDE.
+- Rent, lease, sublicense, or provide paid access to Velox IDE.
+- Include Velox IDE in a paid bundle, paid installer, paid subscription, or other product distributed for payment.
+- Redistribute Velox IDE in exchange for money or other consideration.
+- Modify, adapt, translate, or create derivative versions of the Velox IDE source code or binaries.
+- Incorporate any part of the Velox IDE source code into another product or project.
+- Distribute modified builds or derivative versions of Velox IDE.
+- Remove or alter copyright, authorship, or proprietary notices.
+- Claim ownership of Velox IDE or present it as software you created.
+
+For clarity, earning money by using Velox IDE to do your own work is permitted. Charging others for Velox IDE itself or for access to copies of it is not.
+
+5. PUBLIC GITHUB REPOSITORY
+
+The Copyright Holder makes this repository publicly viewable on GitHub. Nothing in this license is intended to revoke the limited rights that GitHub's Terms of Service grant to users to view and fork public repositories within the GitHub service.
+
+A GitHub fork does not grant permission under this license to sell Velox IDE, distribute copies outside the rights granted by GitHub, publish modified builds, or otherwise use the software beyond the permissions expressly stated here.
+
+6. OWNERSHIP AND THIRD-PARTY COMPONENTS
+
+Except for third-party components and contributions governed by separate terms, all rights, title, and interest in Velox IDE remain with the Copyright Holder. No ownership is transferred by this license.
+
+Third-party libraries, frameworks, fonts, icons, and other components included in or used by Velox IDE are governed by their own licenses. This license does not replace or restrict those licenses.
+
+7. TERMINATION
+
+Any permission granted under this license terminates automatically if you materially violate its terms. Termination is subject to applicable law and does not affect rights that cannot legally be excluded.
+
+8. DISCLAIMER OF WARRANTY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, VELOX IDE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM OR DAMAGES ARISING FROM USE OF THE SOFTWARE, EXCEPT WHERE SUCH LIABILITY CANNOT LAWFULLY BE EXCLUDED.
+
+Copyright (c) 2027 Kekih
+All Rights Reserved.
